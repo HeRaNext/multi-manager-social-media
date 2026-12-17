@@ -25,11 +25,28 @@ struct Account {
     login_id: String,
     password_enc: String, // base64(nonce || ciphertext), never logged
     proxy: String,
+    #[serde(default = "default_device")]
+    device: String,
     enabled: bool,
     status: String,
     #[serde(default)]
     port: u16,
 }
+
+fn default_device() -> String { "pixel-8".into() }
+
+#[derive(Clone, Copy)]
+struct Device { id: &'static str, label: &'static str, w: u32, h: u32, dsf: f64, ua: &'static str, platform: &'static str, model: &'static str }
+const DEVICES: &[Device] = &[
+ Device{id:"pixel-8",label:"Pixel 8",w:412,h:915,dsf:2.625,platform:"Android",model:"Pixel 8",ua:"Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36"},
+ Device{id:"pixel-7",label:"Pixel 7",w:412,h:915,dsf:2.625,platform:"Android",model:"Pixel 7",ua:"Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36"},
+ Device{id:"galaxy-s24",label:"Galaxy S24",w:360,h:780,dsf:3.0,platform:"Android",model:"SM-S921B",ua:"Mozilla/5.0 (Linux; Android 14; SM-S921B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36"},
+ Device{id:"galaxy-a54",label:"Galaxy A54",w:384,h:854,dsf:2.8125,platform:"Android",model:"SM-A546B",ua:"Mozilla/5.0 (Linux; Android 14; SM-A546B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36"},
+ Device{id:"iphone-15",label:"iPhone 15",w:393,h:852,dsf:3.0,platform:"iPhone",model:"iPhone",ua:"Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"},
+ Device{id:"iphone-14",label:"iPhone 14",w:390,h:844,dsf:3.0,platform:"iPhone",model:"iPhone",ua:"Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1"},
+ Device{id:"iphone-se",label:"iPhone SE",w:375,h:667,dsf:2.0,platform:"iPhone",model:"iPhone",ua:"Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"},
+];
+fn device(id:&str)->Device{DEVICES.iter().find(|d|d.id==id).copied().unwrap_or(DEVICES[0])}
 
 #[derive(Default)]
 struct State {
@@ -145,6 +162,8 @@ fn import_rows(rows: Vec<Vec<String>>, st: &mut State) -> usize {
             continue;
         }
         let proxy = r.get(4).cloned().unwrap_or_default();
+        let device_id = r.get(5).cloned().unwrap_or_default().to_lowercase().replace(' ',"-");
+        let device_id = if DEVICES.iter().any(|d| d.id == device_id) { device_id } else { default_device() };
         let id = format!("acc-{}-{}", st.accounts.len() + i + 1, login_id.chars().filter(|c| c.is_alphanumeric()).take(12).collect::<String>());
         if st.accounts.iter().any(|a| a.platform == platform && a.login_id == login_id) {
             continue;
@@ -156,6 +175,7 @@ fn import_rows(rows: Vec<Vec<String>>, st: &mut State) -> usize {
             login_id,
             password_enc: encrypt(&password),
             proxy,
+            device: device_id,
             enabled: true,
             status: "imported".into(),
             port: 0,
@@ -205,11 +225,11 @@ fn which(name: &str) -> Result<PathBuf, ()> {
 
 fn platform_url(platform: &str) -> &'static str {
     match platform {
-        "youtube" => "https://www.youtube.com",
+        "youtube" => "https://m.youtube.com",
         "instagram" => "https://www.instagram.com",
-        "twitter" | "x" => "https://x.com",
+        "twitter" | "x" => "https://mobile.x.com",
         "tiktok" => "https://www.tiktok.com",
-        _ => "https://www.facebook.com",
+        _ => "https://m.facebook.com",
     }
 }
 
@@ -239,19 +259,21 @@ fn open_browsers(st: &mut State) -> serde_json::Value {
         None => return serde_json::json!({"ok":false,"error":"Chrome/Edge/Brave not found. Install Chrome or set CHROME_PATH."}),
     };
     let enabled: Vec<usize> = st.accounts.iter().enumerate().filter(|(_, a)| a.enabled).map(|(i, _)| i).collect();
-    let cols = (enabled.len() as f64).sqrt().ceil().max(1.0) as i32;
-    let (w, h) = (520, 640);
+    let cols = ((enabled.len() as f64).sqrt().ceil() as i32).clamp(1, 4);
     let mut opened = 0;
     for (slot, idx) in enabled.into_iter().enumerate() {
         let port = 9300 + idx as u16;
         let acc = &mut st.accounts[idx];
         acc.port = port;
         let profile = data_dir().join("profiles").join(&acc.id);
+        let dev = device(&acc.device);
         let mut cmd = Command::new(&exe);
         cmd.arg(format!("--user-data-dir={}", profile.display()))
             .arg(format!("--remote-debugging-port={port}"))
-            .arg(format!("--window-position={},{}", (slot as i32 % cols) * w, (slot as i32 / cols) * h))
-            .arg(format!("--window-size={w},{h}"))
+            .arg(format!("--window-position={},{}", (slot as i32 % cols) * 430, (slot as i32 / cols) * 940))
+            .arg(format!("--window-size={},{}", dev.w, dev.h))
+            .arg(format!("--user-agent={}", dev.ua))
+            .arg("--touch-events=enabled")
             .arg("--no-first-run")
             .arg("--disable-features=Translate");
         let mut note = String::new();
@@ -261,10 +283,13 @@ fn open_browsers(st: &mut State) -> serde_json::Value {
                 note = " (proxy auth: see README)".into();
             }
         }
-        cmd.arg(platform_url(&acc.platform));
+        let url = platform_url(&acc.platform).to_string();
+        cmd.arg("about:blank");
         match cmd.spawn() {
             Ok(child) => {
-                acc.status = format!("browser open{note}");
+                acc.status = format!("mobile browser open: {} {}x{}{note}", dev.label, dev.w, dev.h);
+                let (p2, d2) = (port, dev);
+                std::thread::spawn(move || { let _ = apply_mobile(p2, d2, &url); });
                 st.children.insert(acc.id.clone(), child);
                 opened += 1;
             }
@@ -276,6 +301,49 @@ fn open_browsers(st: &mut State) -> serde_json::Value {
 }
 
 // ---------- CDP ----------
+fn cdp_send(port: u16, cmds: &[(u64, &str, serde_json::Value)]) -> Result<Vec<serde_json::Value>, String> {
+    let mut ws_url = String::new();
+    for _ in 0..30 {
+        if let Ok(resp) = ureq::get(&format!("http://127.0.0.1:{port}/json/list")).timeout(Duration::from_secs(2)).call() {
+            if let Ok(list) = resp.into_json::<serde_json::Value>() {
+                if let Some(u) = list.as_array().and_then(|a| a.iter().find(|t| t["type"]=="page")).and_then(|t| t["webSocketDebuggerUrl"].as_str()) { ws_url = u.to_string(); break; }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    if ws_url.is_empty() { return Err("cdp endpoint not ready".into()); }
+    let (mut sock, _) = tungstenite::connect(&ws_url).map_err(|e| e.to_string())?;
+    for (id, method, params) in cmds {
+        let msg = serde_json::json!({"id":id,"method":method,"params":params});
+        sock.send(tungstenite::Message::Text(msg.to_string().into())).map_err(|e| e.to_string())?;
+    }
+    let mut out = vec![];
+    for _ in 0..60 {
+        match sock.read() {
+            Ok(tungstenite::Message::Text(t)) => { let v: serde_json::Value = serde_json::from_str(&t).unwrap_or_default(); if v.get("id").is_some() { out.push(v); if out.len() >= cmds.len() { break; } } }
+            Ok(_) => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Ok(out)
+}
+
+/// Make the window a real mobile device for the site: viewport, touch,
+/// mobile UA + client hints, then navigate to the mobile URL.
+fn apply_mobile(port: u16, dev: Device, url: &str) -> Result<(), String> {
+    let android = dev.platform == "Android";
+    let metadata = if android { serde_json::json!({"brands":[{"brand":"Google Chrome","version":"131"},{"brand":"Chromium","version":"131"},{"brand":"Not_A Brand","version":"24"}],"fullVersionList":[{"brand":"Google Chrome","version":"131.0.6778.135"}],"platform":"Android","platformVersion":"14.0.0","architecture":"","model":dev.model,"mobile":true}) } else { serde_json::json!({"brands":[{"brand":"Safari","version":"17"}],"platform":"iOS","platformVersion":"17.5","architecture":"","model":dev.model,"mobile":true}) };
+    cdp_send(port, &[
+        (1, "Page.enable", serde_json::json!({})),
+        (2, "Emulation.setDeviceMetricsOverride", serde_json::json!({"width":dev.w,"height":dev.h,"deviceScaleFactor":dev.dsf,"mobile":true,"screenWidth":dev.w,"screenHeight":dev.h})),
+        (3, "Emulation.setUserAgentOverride", serde_json::json!({"userAgent":dev.ua,"acceptLanguage":"en-US,en;q=0.9","platform":dev.platform,"userAgentMetadata":metadata})),
+        (4, "Emulation.setTouchEmulationEnabled", serde_json::json!({"enabled":true,"maxTouchPoints":5})),
+        (5, "Emulation.setEmitTouchEventsForMouse", serde_json::json!({"enabled":true,"configuration":"mobile"})),
+        (6, "Page.navigate", serde_json::json!({"url":url})),
+    ])?;
+    Ok(())
+}
+
 fn cdp_eval(port: u16, script: &str) -> Result<String, String> {
     let list: serde_json::Value = ureq::get(&format!("http://127.0.0.1:{port}/json/list"))
         .timeout(Duration::from_secs(5))
@@ -387,7 +455,7 @@ fn proxy_test(proxy: &str) -> String {
 fn public_accounts(st: &State) -> serde_json::Value {
     serde_json::json!(st.accounts.iter().map(|a| serde_json::json!({
         "id":a.id,"platform":a.platform,"name":a.name,"login_id":a.login_id,
-        "proxy":a.proxy,"enabled":a.enabled,"status":a.status,"port":a.port
+        "proxy":a.proxy,"device":a.device,"enabled":a.enabled,"status":a.status,"port":a.port
     })).collect::<Vec<_>>())
 }
 
@@ -442,6 +510,22 @@ fn handle(st: Arc<Mutex<State>>, method: &str, path: &str, body: &str) -> (Strin
             }
             save(&st);
             json(serde_json::json!({"ok":true,"result":out,"accounts":public_accounts(&st)}))
+        }
+        ("POST", "/api/device") => {
+            let (id, dev) = (req["id"].as_str().unwrap_or(""), req["device"].as_str().unwrap_or(""));
+            if DEVICES.iter().any(|d| d.id == dev) {
+                for a in st.accounts.iter_mut() { if a.id == id { a.device = dev.into(); a.status = format!("device: {}, reopen browser to apply", device(dev).label); } }
+                save(&st);
+            }
+            json(serde_json::json!({"ok":true,"accounts":public_accounts(&st)}))
+        }
+        ("POST", "/api/device-all") => {
+            let dev = req["device"].as_str().unwrap_or("");
+            if DEVICES.iter().any(|d| d.id == dev) {
+                for a in st.accounts.iter_mut() { a.device = dev.into(); }
+                save(&st);
+            }
+            json(serde_json::json!({"ok":true,"accounts":public_accounts(&st)}))
         }
         ("POST", "/api/open") => {
             let r = open_browsers(&mut st);

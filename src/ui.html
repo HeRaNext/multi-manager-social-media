@@ -47,6 +47,7 @@ td{padding:12px 8px;border-bottom:1px solid rgba(255,255,255,.06);vertical-align
 .status{color:#a5b4cf;max-width:260px}
 .dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:7px;background:#64748b}
 .dot.on{background:#34d399;box-shadow:0 0 10px #34d399}
+select{background:#0b1120;border:1px solid rgba(255,255,255,.12);border-radius:10px;color:#fff;padding:8px;font-size:12.5px}
 .proxy{width:210px;padding:8px 11px;font-size:12.5px}
 .small{padding:7px 13px;font-size:12.5px}
 .drop{border:1.5px dashed rgba(96,165,250,.5);border-radius:16px;padding:22px;text-align:center;color:#a5b4cf;background:rgba(37,99,235,.06)}
@@ -61,7 +62,7 @@ td{padding:12px 8px;border-bottom:1px solid rgba(255,255,255,.06);vertical-align
    <a class="on" href="#">◈ Dashboard</a><a href="#accounts">◎ Accounts</a>
    <a href="#post">✦ Master Post</a><a href="#import">⇪ Import Excel</a>
   </nav>
-  <p class="sub" style="margin-top:30px">Passwords encrypted on this PC.<br>Each browser: own profile + own proxy/IP.</p>
+  <p class="sub" style="margin-top:30px">Passwords encrypted on this PC.<br>Each browser: mobile device + own profile + own proxy/IP.</p>
  </aside>
  <main class="main">
   <h1>Master Panel</h1>
@@ -74,7 +75,7 @@ td{padding:12px 8px;border-bottom:1px solid rgba(255,255,255,.06);vertical-align
   </div>
 
   <section class="panel" id="import"><h2>1 · Import accounts (Excel / CSV)</h2>
-   <div class="drop">Columns: <b>platform, name, id, password, proxy</b><br><br>
+   <div class="drop">Columns: <b>platform, name, id, password, proxy, device</b> (device optional: pixel-8, galaxy-s24, iphone-15...)<br><br>
    <input type="file" id="file" accept=".xlsx,.xls,.csv">
    <button class="primary" onclick="doImport()">Upload &amp; Import</button></div>
    <p class="muted" style="margin-top:10px">Proxy example: <code>socks5://1.2.3.4:1080</code> or <code>http://user:pass@1.2.3.4:8080</code></p>
@@ -82,10 +83,12 @@ td{padding:12px 8px;border-bottom:1px solid rgba(255,255,255,.06);vertical-align
 
   <section class="panel" id="accounts"><h2>2 · Accounts <span id="msg"></span></h2>
    <div style="overflow:auto"><table><thead><tr>
-    <th>ON/OFF</th><th>Platform</th><th>Name</th><th>ID</th><th>Proxy / IP</th><th>Status</th>
+    <th>ON/OFF</th><th>Platform</th><th>Name</th><th>ID</th><th>Mobile Device</th><th>Proxy / IP</th><th>Status</th>
    </tr></thead><tbody id="rows"></tbody></table></div>
    <div class="row" style="margin-top:16px">
-    <button class="green" onclick="api('/api/open',{})">Open Browsers (ON accounts)</button>
+    <label class="muted">All accounts device:</label>
+    <select id="globalDevice" onchange="api('/api/device-all',{device:this.value})"></select>
+    <button class="green" onclick="api('/api/open',{})">Open Mobile Browsers (ON accounts)</button>
     <button class="ghost" onclick="load()">Refresh</button>
    </div>
   </section>
@@ -101,6 +104,9 @@ td{padding:12px 8px;border-bottom:1px solid rgba(255,255,255,.06);vertical-align
 </div>
 <script>
 let accounts=[];
+const DEVICES=[['pixel-8','Pixel 8 · 412×915'],['pixel-7','Pixel 7 · 412×915'],['galaxy-s24','Galaxy S24 · 360×780'],['galaxy-a54','Galaxy A54 · 384×854'],['iphone-15','iPhone 15 · 393×852'],['iphone-14','iPhone 14 · 390×844'],['iphone-se','iPhone SE · 375×667']];
+const devOpts=sel=>DEVICES.map(d=>`<option value="${d[0]}" ${d[0]==sel?'selected':''}>${d[1]}</option>`).join('');
+globalDevice.innerHTML=devOpts('pixel-8');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function badge(p){const c=p=='facebook'?'fb':p=='youtube'?'yt':p=='instagram'?'ig':'other';
  return `<span class="badge ${c}">${esc(p)}</span>`}
@@ -113,12 +119,13 @@ function render(){
   <td><label class="switch"><input type="checkbox" ${a.enabled?'checked':''}
     onchange="api('/api/toggle',{id:'${a.id}',enabled:this.checked})"><span class="sl"></span></label></td>
   <td>${badge(a.platform)}</td><td><b>${esc(a.name)}</b></td><td>${esc(a.login_id)}</td>
+  <td><select onchange="api('/api/device',{id:'${a.id}',device:this.value})">${devOpts(a.device||'pixel-8')}</select></td>
   <td><div class="row" style="flex-wrap:nowrap">
     <input type="text" class="proxy" id="px-${a.id}" value="${esc(a.proxy)}" placeholder="socks5://ip:port">
     <button class="ghost small" onclick="saveProxy('${a.id}')">Save</button>
     <button class="ghost small" onclick="api('/api/proxy-test',{id:'${a.id}'})">Test</button></div></td>
   <td class="status"><span class="dot ${a.enabled?'on':''}"></span>${esc(a.status)}</td></tr>`).join('')
-  || '<tr><td colspan="6" class="muted">No accounts yet. Import Excel above.</td></tr>';
+  || '<tr><td colspan="7" class="muted">No accounts yet. Import Excel above.</td></tr>';
 }
 async function load(){const r=await fetch('/api/accounts');accounts=(await r.json()).accounts;render()}
 async function api(path,body){

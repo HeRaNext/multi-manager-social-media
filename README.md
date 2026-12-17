@@ -62,3 +62,18 @@ artifacts. Set `CHROME_PATH` if Chrome is installed in a custom place.
 - YouTube "post" = community post box when available for the channel.
 - Automation can trigger platform restrictions. Use your own
   accounts, human pace, one proxy/IP per account.
+
+## Mobile device browsers
+
+Every account window opens as a **mobile phone**, not desktop:
+mobile window size, mobile user-agent, touch emulation and device
+metrics via CDP (`Emulation.setDeviceMetricsOverride`,
+`setUserAgentOverride` with client hints, `setTouchEmulationEnabled`),
+and mobile URLs (`m.facebook.com`, `m.youtube.com`, `mobile.x.com`).
+Sites see a mobile device and serve the mobile web version.
+
+Device selector per account in the list, plus an "All accounts
+device" selector: Pixel 8 / Pixel 7 (412×915), Galaxy S24 (360×780),
+Galaxy A54 (384×854), iPhone 15 (393×852), iPhone 14 (390×844),
+iPhone SE (375×667). Excel may carry an optional 6th `device`
+column (e.g. `pixel-8`). Change device, then reopen the browser.
