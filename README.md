@@ -77,3 +77,12 @@ device" selector: Pixel 8 / Pixel 7 (412×915), Galaxy S24 (360×780),
 Galaxy A54 (384×854), iPhone 15 (393×852), iPhone 14 (390×844),
 iPhone SE (375×667). Excel may carry an optional 6th `device`
 column (e.g. `pixel-8`). Change device, then reopen the browser.
+
+## Expert persistent identity (AdsPower/Dolphin-style)
+- One account = one permanent profile folder (`data/profiles/<id>`): cookies, session, history, localStorage, bookmarks, downloads, cache are NEVER cleared. First login session is saved and reused every launch.
+- Same seeded fingerprint every launch (never randomized on restart): canvas noise, WebGL vendor/renderer, audio, fonts, hardwareConcurrency, deviceMemory, screen, touch, battery, media devices, WebRTC ICE stripped, user-agent + client hints.
+- Timezone/language/geolocation follow account country (Excel country column, e.g. BD/IN/GB/AE) to match proxy country.
+- Proxy auth (http/socks5 user:pass) works via built-in local forwarder; browser only sees 127.0.0.1.
+- Warm-up: seeded bookmarks + session-restore + downloads folder on first open; "Warm-up Browsing" visits platform + related real sites with human scroll/pause patterns, gradually more sites per stage, building real history/cookies in the same profile. Run warm-up sessions over days before heavy posting (gradual ramp, like Dolphin Cookie Robot / AdsPower RPA warming).
+- Groups/tags/search, bulk ON/OFF, cookie export/import (encrypted), scheduled posts, activity log, encrypted backup/restore.
+- Excel columns: platform,name,id,password,proxy,device,group,tags,country,timezone,language
