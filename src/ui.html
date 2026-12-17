@@ -75,20 +75,28 @@ select{background:#0b1120;border:1px solid rgba(255,255,255,.12);border-radius:1
   </div>
 
   <section class="panel" id="import"><h2>1 · Import accounts (Excel / CSV)</h2>
-   <div class="drop">Columns: <b>platform, name, id, password, proxy, device</b> (device optional: pixel-8, galaxy-s24, iphone-15...)<br><br>
+   <div class="drop">Columns: <b>platform, name, id, password, proxy, device, group, tags, country</b> (device optional: pixel-8, galaxy-s24, iphone-15...)<br><br>
    <input type="file" id="file" accept=".xlsx,.xls,.csv">
    <button class="primary" onclick="doImport()">Upload &amp; Import</button></div>
    <p class="muted" style="margin-top:10px">Proxy example: <code>socks5://1.2.3.4:1080</code> or <code>http://user:pass@1.2.3.4:8080</code></p>
   </section>
 
   <section class="panel" id="accounts"><h2>2 · Accounts <span id="msg"></span></h2>
+   <div class="row" style="margin-bottom:12px">
+    <input type="text" id="search" placeholder="Search name, id, group, tag, platform..." style="max-width:340px" oninput="render()">
+    <button class="ghost small" onclick="api('/api/bulk',{enabled:true})">Bulk ON</button>
+    <button class="ghost small" onclick="api('/api/bulk',{enabled:false})">Bulk OFF</button>
+    <button class="ghost small" onclick="backup()">Encrypted Backup</button>
+    <label class="ghost small" style="border-radius:999px;padding:7px 13px;cursor:pointer">Restore <input type="file" id="restoreFile" hidden onchange="restore(this)"></label>
+   </div>
    <div style="overflow:auto"><table><thead><tr>
-    <th>ON/OFF</th><th>Platform</th><th>Name</th><th>ID</th><th>Mobile Device</th><th>Proxy / IP</th><th>Status</th>
+    <th>ON/OFF</th><th>Platform</th><th>Name / Group</th><th>Fingerprint (permanent)</th><th>Mobile Device</th><th>Proxy / IP</th><th>Status</th>
    </tr></thead><tbody id="rows"></tbody></table></div>
    <div class="row" style="margin-top:16px">
     <label class="muted">All accounts device:</label>
     <select id="globalDevice" onchange="api('/api/device-all',{device:this.value})"></select>
     <button class="green" onclick="api('/api/open',{})">Open Mobile Browsers (ON accounts)</button>
+    <button class="primary" onclick="api('/api/warmup',{})">Warm-up Browsing (history + cookies)</button>
     <button class="ghost" onclick="load()">Refresh</button>
    </div>
   </section>
@@ -97,10 +105,13 @@ select{background:#0b1120;border:1px solid rgba(255,255,255,.12);border-radius:1
    <textarea id="text" rows="4" placeholder="Write post once... it goes to every ON account"></textarea>
    <div class="row" style="margin-top:14px">
     <button class="primary" onclick="api('/api/post',{text:document.getElementById('text').value})">Post All</button>
+    <input type="datetime-local" id="schedAt" style="background:#0b1120;color:#fff;border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:10px">
+    <button class="ghost" onclick="schedule()">Schedule Post</button>
     <span class="muted">First press logs in where needed. Captcha/2FA: solve in that window, press again.</span>
    </div>
   </section>
- </main>
+ <section class="panel"><h2>Activity Log</h2><pre id="log" class="muted" style="white-space:pre-wrap;max-height:220px;overflow:auto"></pre>
+<button class="ghost small" onclick="loadLog()">Refresh Log</button></section></main>
 </div>
 <script>
 let accounts=[];
@@ -115,10 +126,13 @@ function render(){
  cOn.textContent=accounts.filter(a=>a.enabled).length;
  cOff.textContent=accounts.filter(a=>!a.enabled).length;
  cOpen.textContent=accounts.filter(a=>a.port>0).length;
- rows.innerHTML=accounts.map(a=>`<tr>
+ const q=(document.getElementById('search')?.value||'').toLowerCase();
+ rows.innerHTML=accounts.filter(a=>!q||JSON.stringify(a).toLowerCase().includes(q)).map(a=>`<tr>
   <td><label class="switch"><input type="checkbox" ${a.enabled?'checked':''}
     onchange="api('/api/toggle',{id:'${a.id}',enabled:this.checked})"><span class="sl"></span></label></td>
-  <td>${badge(a.platform)}</td><td><b>${esc(a.name)}</b></td><td>${esc(a.login_id)}</td>
+  <td>${badge(a.platform)}</td><td><b>${esc(a.name)}</b><br><small class="muted">${esc(a.login_id)}<br>${esc(a.group||'')} ${esc(a.tags||'')} ${esc(a.country||'')}</small></td>
+  <td><small class="muted">${esc(a.fingerprint||'')}<br>${esc(a.timezone||'')} · ${esc(a.language||'')}<br>opens ${a.opens||0} · warm-up ${a.warmup_stage||0}</small><br>
+  <button class="ghost small" onclick="cookiesExport('${a.id}')">Cookies Export</button></td>
   <td><select onchange="api('/api/device',{id:'${a.id}',device:this.value})">${devOpts(a.device||'pixel-8')}</select></td>
   <td><div class="row" style="flex-wrap:nowrap">
     <input type="text" class="proxy" id="px-${a.id}" value="${esc(a.proxy)}" placeholder="socks5://ip:port">
@@ -141,5 +155,12 @@ async function doImport(){
  buf.forEach(b=>bin+=String.fromCharCode(b));
  api('/api/import',{filename:f.name,base64:btoa(bin)});
 }
-load();
+async function schedule(){const v=schedAt.value;if(!v)return alert('Pick date/time');api('/api/schedule',{text:text.value,at:String(Math.floor(new Date(v).getTime()/1000))})}
+async function backup(){const r=await fetch('/api/backup',{method:'POST',body:'{}'});const j=await r.json();
+ const a=document.createElement('a');a.href='data:text/plain;charset=utf-8,'+encodeURIComponent(j.data);a.download='multi-manager-backup.enc';a.click()}
+async function restore(el){const t=await el.files[0].text();api('/api/restore',{data:t.trim()})}
+async function cookiesExport(id){const r=await fetch('/api/cookies-export',{method:'POST',body:JSON.stringify({id})});const j=await r.json();
+ const a=document.createElement('a');a.href='data:text/plain;charset=utf-8,'+encodeURIComponent(j.data);a.download='cookies-'+id+'.enc';a.click()}
+async function loadLog(){const r=await fetch('/api/log');const j=await r.json();log.textContent=(j.log||[]).slice(-60).join('\n')||'No activity yet'}
+load();loadLog();
 </script></body></html>
