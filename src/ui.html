@@ -1,0 +1,138 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Multi Manager Social Media</title>
+<style>
+*{box-sizing:border-box;margin:0;font-family:Inter,Segoe UI,system-ui,-apple-system,sans-serif}
+body{background:#070b14;color:#e8edf7;min-height:100vh}
+body:before{content:"";position:fixed;inset:0;background:
+ radial-gradient(700px 400px at 15% -10%,rgba(59,130,246,.35),transparent 60%),
+ radial-gradient(700px 400px at 90% 0%,rgba(168,85,247,.28),transparent 60%),
+ radial-gradient(600px 500px at 50% 110%,rgba(16,185,129,.18),transparent 60%);pointer-events:none}
+.app{display:flex;position:relative}
+.side{width:250px;min-height:100vh;padding:28px 20px;background:rgba(13,18,32,.82);backdrop-filter:blur(14px);border-right:1px solid rgba(255,255,255,.08);position:sticky;top:0;height:100vh}
+.logo{font-size:21px;font-weight:800;letter-spacing:-.02em;line-height:1.15}
+.logo span{background:linear-gradient(90deg,#60a5fa,#c084fc,#34d399);-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{color:#8b96b0;font-size:12.5px;margin:8px 0 28px;line-height:1.5}
+.nav a{display:flex;gap:10px;align-items:center;color:#c6d0e4;text-decoration:none;padding:11px 13px;border-radius:12px;font-size:14px;font-weight:600;margin-bottom:4px}
+.nav a.on,.nav a:hover{background:rgba(96,165,250,.14);color:#fff}
+.main{flex:1;padding:30px 34px;max-width:1280px}
+h1{font-size:30px;letter-spacing:-.03em}
+.muted{color:#8b96b0;font-size:14px;margin-top:6px}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:24px 0}
+.card{background:linear-gradient(160deg,rgba(255,255,255,.07),rgba(255,255,255,.02));border:1px solid rgba(255,255,255,.09);border-radius:18px;padding:18px;box-shadow:0 18px 40px rgba(0,0,0,.35)}
+.card b{font-size:30px;display:block;letter-spacing:-.03em}
+.card small{color:#8b96b0;font-weight:600;text-transform:uppercase;letter-spacing:.08em;font-size:11px}
+.panel{background:rgba(15,21,38,.78);border:1px solid rgba(255,255,255,.09);border-radius:20px;padding:22px;margin-bottom:18px;box-shadow:0 18px 40px rgba(0,0,0,.35)}
+.panel h2{font-size:17px;margin-bottom:14px;letter-spacing:-.01em}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+button{border:0;cursor:pointer;font-weight:700;border-radius:999px;padding:11px 20px;font-size:14px;transition:.15s}
+button:hover{transform:translateY(-1px);filter:brightness(1.1)}
+.primary{background:linear-gradient(90deg,#2563eb,#7c3aed);color:#fff}
+.green{background:linear-gradient(90deg,#059669,#10b981);color:#fff}
+.ghost{background:rgba(255,255,255,.08);color:#e8edf7;border:1px solid rgba(255,255,255,.12)}
+textarea,input[type=text]{width:100%;background:#0b1120;border:1px solid rgba(255,255,255,.12);border-radius:14px;color:#fff;padding:13px 15px;font-size:14px;outline:none}
+textarea:focus,input:focus{border-color:#60a5fa;box-shadow:0 0 0 3px rgba(96,165,250,.2)}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{color:#8b96b0;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.08em;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,.1)}
+td{padding:12px 8px;border-bottom:1px solid rgba(255,255,255,.06);vertical-align:middle}
+.badge{display:inline-block;padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;text-transform:capitalize}
+.fb{background:rgba(37,99,235,.2);color:#93c5fd}.yt{background:rgba(220,38,38,.2);color:#fca5a5}
+.ig{background:rgba(219,39,119,.2);color:#f9a8d4}.other{background:rgba(148,163,184,.2);color:#cbd5e1}
+.switch{position:relative;width:48px;height:27px;display:inline-block}
+.switch input{opacity:0;width:0;height:0}
+.sl{position:absolute;inset:0;background:#334155;border-radius:999px;transition:.2s;cursor:pointer}
+.sl:before{content:"";position:absolute;width:21px;height:21px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+.switch input:checked+.sl{background:linear-gradient(90deg,#059669,#34d399)}
+.switch input:checked+.sl:before{transform:translateX(21px)}
+.status{color:#a5b4cf;max-width:260px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:7px;background:#64748b}
+.dot.on{background:#34d399;box-shadow:0 0 10px #34d399}
+.proxy{width:210px;padding:8px 11px;font-size:12.5px}
+.small{padding:7px 13px;font-size:12.5px}
+.drop{border:1.5px dashed rgba(96,165,250,.5);border-radius:16px;padding:22px;text-align:center;color:#a5b4cf;background:rgba(37,99,235,.06)}
+#msg{color:#6ee7b7;font-weight:700;font-size:14px}
+@media(max-width:900px){.side{display:none}.cards{grid-template-columns:repeat(2,1fr)}.main{padding:20px}}
+</style></head><body>
+<div class="app">
+ <aside class="side">
+  <div class="logo">Multi Manager<br><span>Social Media</span></div>
+  <p class="sub">One master panel.<br>Every account, one post.</p>
+  <nav class="nav">
+   <a class="on" href="#">◈ Dashboard</a><a href="#accounts">◎ Accounts</a>
+   <a href="#post">✦ Master Post</a><a href="#import">⇪ Import Excel</a>
+  </nav>
+  <p class="sub" style="margin-top:30px">Passwords encrypted on this PC.<br>Each browser: own profile + own proxy/IP.</p>
+ </aside>
+ <main class="main">
+  <h1>Master Panel</h1>
+  <p class="muted">Upload Excel → turn accounts ON → open browsers → post once, broadcast everywhere.</p>
+  <div class="cards">
+   <div class="card"><small>Total accounts</small><b id="cTotal">0</b></div>
+   <div class="card"><small>ON</small><b id="cOn" style="color:#34d399">0</b></div>
+   <div class="card"><small>OFF</small><b id="cOff" style="color:#f87171">0</b></div>
+   <div class="card"><small>Browsers open</small><b id="cOpen" style="color:#60a5fa">0</b></div>
+  </div>
+
+  <section class="panel" id="import"><h2>1 · Import accounts (Excel / CSV)</h2>
+   <div class="drop">Columns: <b>platform, name, id, password, proxy</b><br><br>
+   <input type="file" id="file" accept=".xlsx,.xls,.csv">
+   <button class="primary" onclick="doImport()">Upload &amp; Import</button></div>
+   <p class="muted" style="margin-top:10px">Proxy example: <code>socks5://1.2.3.4:1080</code> or <code>http://user:pass@1.2.3.4:8080</code></p>
+  </section>
+
+  <section class="panel" id="accounts"><h2>2 · Accounts <span id="msg"></span></h2>
+   <div style="overflow:auto"><table><thead><tr>
+    <th>ON/OFF</th><th>Platform</th><th>Name</th><th>ID</th><th>Proxy / IP</th><th>Status</th>
+   </tr></thead><tbody id="rows"></tbody></table></div>
+   <div class="row" style="margin-top:16px">
+    <button class="green" onclick="api('/api/open',{})">Open Browsers (ON accounts)</button>
+    <button class="ghost" onclick="load()">Refresh</button>
+   </div>
+  </section>
+
+  <section class="panel" id="post"><h2>3 · Master Post</h2>
+   <textarea id="text" rows="4" placeholder="Write post once... it goes to every ON account"></textarea>
+   <div class="row" style="margin-top:14px">
+    <button class="primary" onclick="api('/api/post',{text:document.getElementById('text').value})">Post All</button>
+    <span class="muted">First press logs in where needed. Captcha/2FA: solve in that window, press again.</span>
+   </div>
+  </section>
+ </main>
+</div>
+<script>
+let accounts=[];
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function badge(p){const c=p=='facebook'?'fb':p=='youtube'?'yt':p=='instagram'?'ig':'other';
+ return `<span class="badge ${c}">${esc(p)}</span>`}
+function render(){
+ cTotal.textContent=accounts.length;
+ cOn.textContent=accounts.filter(a=>a.enabled).length;
+ cOff.textContent=accounts.filter(a=>!a.enabled).length;
+ cOpen.textContent=accounts.filter(a=>a.port>0).length;
+ rows.innerHTML=accounts.map(a=>`<tr>
+  <td><label class="switch"><input type="checkbox" ${a.enabled?'checked':''}
+    onchange="api('/api/toggle',{id:'${a.id}',enabled:this.checked})"><span class="sl"></span></label></td>
+  <td>${badge(a.platform)}</td><td><b>${esc(a.name)}</b></td><td>${esc(a.login_id)}</td>
+  <td><div class="row" style="flex-wrap:nowrap">
+    <input type="text" class="proxy" id="px-${a.id}" value="${esc(a.proxy)}" placeholder="socks5://ip:port">
+    <button class="ghost small" onclick="saveProxy('${a.id}')">Save</button>
+    <button class="ghost small" onclick="api('/api/proxy-test',{id:'${a.id}'})">Test</button></div></td>
+  <td class="status"><span class="dot ${a.enabled?'on':''}"></span>${esc(a.status)}</td></tr>`).join('')
+  || '<tr><td colspan="6" class="muted">No accounts yet. Import Excel above.</td></tr>';
+}
+async function load(){const r=await fetch('/api/accounts');accounts=(await r.json()).accounts;render()}
+async function api(path,body){
+ msg.textContent='working...';
+ const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const j=await r.json(); if(j.accounts)accounts=j.accounts; render();
+ msg.textContent=j.result?.error||j.result||'done'; setTimeout(()=>msg.textContent='',5000);
+}
+async function saveProxy(id){api('/api/proxy',{id,proxy:document.getElementById('px-'+id).value})}
+async function doImport(){
+ const f=file.files[0]; if(!f){alert('Choose Excel/CSV file first');return}
+ const buf=new Uint8Array(await f.arrayBuffer()); let bin='';
+ buf.forEach(b=>bin+=String.fromCharCode(b));
+ api('/api/import',{filename:f.name,base64:btoa(bin)});
+}
+load();
+</script></body></html>

@@ -1,0 +1,35 @@
+name: Build Multi Manager Social Media
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: multi-manager-windows
+            binary: target/release/multi-manager-social-media.exe
+          - os: macos-latest
+            artifact: multi-manager-macos
+            binary: target/release/multi-manager-social-media
+          - os: ubuntu-latest
+            artifact: multi-manager-linux
+            binary: target/release/multi-manager-social-media
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release
+        run: cargo build --release
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.binary }}

@@ -1,0 +1,4 @@
+platform,name,id,password,proxy
+facebook,My Page Account,my@email.com,my-password,socks5://1.2.3.4:1080
+youtube,My Channel,my@email.com,my-password,http://5.6.7.8:8080
+instagram,My Insta,myusername,my-password,
