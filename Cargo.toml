@@ -1,6 +1,6 @@
 [package]
 name = "multi-manager-social-media"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Desktop master panel: many social accounts, one post broadcast (Rust)"
 license = "MIT"
@@ -15,6 +15,7 @@ rand = "0.8"
 base64 = "0.22"
 ureq = { version = "2", features = ["json"] }
 tungstenite = "0.24"
+rusqlite = { version = "0.32", features = ["bundled"] }
 
 [profile.release]
 opt-level = 2

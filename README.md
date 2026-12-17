@@ -86,3 +86,34 @@ column (e.g. `pixel-8`). Change device, then reopen the browser.
 - Warm-up: seeded bookmarks + session-restore + downloads folder on first open; "Warm-up Browsing" visits platform + related real sites with human scroll/pause patterns, gradually more sites per stage, building real history/cookies in the same profile. Run warm-up sessions over days before heavy posting (gradual ramp, like Dolphin Cookie Robot / AdsPower RPA warming).
 - Groups/tags/search, bulk ON/OFF, cookie export/import (encrypted), scheduled posts, activity log, encrypted backup/restore.
 - Excel columns: platform,name,id,password,proxy,device,group,tags,country,timezone,language
+
+## Download (click and run)
+
+Latest release: https://github.com/HeRaNext/multi-manager-social-media/releases/latest
+
+- Windows: `multi-manager-windows.exe`
+- macOS: `multi-manager-macos` (chmod +x, then run)
+- Linux: `multi-manager-linux` (chmod +x, then run)
+
+Install Google Chrome first. Run the file; the master panel opens at
+http://127.0.0.1:8765. Everything is local on your PC.
+
+## Local database (SQLite)
+
+All data lives in `data/multi-manager.db` next to the program:
+accounts, per-account profile state, browsing history, cookies metadata,
+browser sessions, activity log, posts and schedules. Every browser
+open, warm-up visit, Post URL open and master post is continuously
+saved and updated there. Each account also has a permanent Chromium
+profile folder `data/profiles/<account-id>/` — cookies, login session,
+history and localStorage stay exactly like reopening your normal PC
+browser already logged in. Profiles are never cleared.
+
+## Post URL + AI Command
+
+- **Post URL**: paste a link, click **Open in All** — it opens in every
+  ON account browser at the same time and is saved to DB history.
+- **AI Command**: type `open all`, `open https://... in all`, `warm-up`,
+  `post: your text`, `check status`, or `close all`. Actions run across
+  the browsers and are logged. Automated like/comment/view engagement
+  is intentionally not implemented.

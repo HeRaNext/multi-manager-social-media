@@ -110,6 +110,18 @@ select{background:#0b1120;border:1px solid rgba(255,255,255,.12);border-radius:1
     <span class="muted">First press logs in where needed. Captcha/2FA: solve in that window, press again.</span>
    </div>
   </section>
+ <section class="panel" id="posturl"><h2>4 · Post URL — open in all ON browsers</h2>
+   <div class="row"><input type="text" id="postUrl" placeholder="Paste post URL https://..." style="flex:1;min-width:280px;background:#0b1120;color:#fff;border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:12px">
+   <button class="primary" onclick="api('/api/open-url',{url:document.getElementById('postUrl').value})">Open in All</button>
+   <button class="ghost" onclick="api('/api/close-all',{})">Close All Browsers</button></div>
+   <p class="muted">Opens the link in every ON account browser at the same time. Saved in local database history.</p></section>
+  <section class="panel" id="aicmd"><h2>5 · AI Command</h2>
+   <div class="row"><input type="text" id="aiCmd" placeholder="open all · open https://... in all · warm-up · post: your text · check status · close all" style="flex:1;min-width:280px;background:#0b1120;color:#fff;border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:12px" onkeydown="if(event.key=='Enter')runAi()">
+   <button class="primary" onclick="runAi()">Run Command</button></div>
+   <pre id="aiOut" class="muted" style="white-space:pre-wrap"></pre></section>
+  <section class="panel"><h2>Local Database</h2><pre id="dbstats" class="muted" style="white-space:pre-wrap"></pre>
+   <button class="ghost small" onclick="loadDb()">Refresh DB Stats</button>
+   <button class="ghost small" onclick="api('/api/cookies-refresh',{}).then(loadDb)">Save Cookies Info to DB</button></section>
  <section class="panel"><h2>Activity Log</h2><pre id="log" class="muted" style="white-space:pre-wrap;max-height:220px;overflow:auto"></pre>
 <button class="ghost small" onclick="loadLog()">Refresh Log</button></section></main>
 </div>
@@ -162,5 +174,7 @@ async function restore(el){const t=await el.files[0].text();api('/api/restore',{
 async function cookiesExport(id){const r=await fetch('/api/cookies-export',{method:'POST',body:JSON.stringify({id})});const j=await r.json();
  const a=document.createElement('a');a.href='data:text/plain;charset=utf-8,'+encodeURIComponent(j.data);a.download='cookies-'+id+'.enc';a.click()}
 async function loadLog(){const r=await fetch('/api/log');const j=await r.json();log.textContent=(j.log||[]).slice(-60).join('\n')||'No activity yet'}
-load();loadLog();
+async function runAi(){aiOut.textContent='working...';const r=await fetch('/api/ai-command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({command:aiCmd.value})});const j=await r.json();if(j.accounts)accounts=j.accounts;render();aiOut.textContent=j.result||'';loadDb();loadLog()}
+async function loadDb(){const r=await fetch('/api/db-stats');const j=await r.json();dbstats.textContent=JSON.stringify(j,null,1)}
+load();loadLog();loadDb();
 </script></body></html>

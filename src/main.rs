@@ -6,6 +6,7 @@ use aes_gcm::{aead::{Aead, KeyInit}, Aes256Gcm, Key, Nonce};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use calamine::{open_workbook_from_rs, Data, Reader, Xlsx};
 use rand::RngCore;
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{Cursor, Read, Write};
@@ -66,7 +67,7 @@ struct State {
     schedules: Vec<Schedule>,
 }
 fn now_str()->String{ let t=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d|d.as_secs()).unwrap_or(0); format!("{t}") }
-fn log(st:&mut State,msg:&str){ st.log.push(format!("[{}] {}",now_str(),msg)); if st.log.len()>500{st.log.drain(0..100);} let _=std::fs::write(data_dir().join("activity.log"),st.log.join("\n")); }
+fn log(st:&mut State,msg:&str){ db_event("", "log", msg); st.log.push(format!("[{}] {}",now_str(),msg)); if st.log.len()>500{st.log.drain(0..100);} let _=std::fs::write(data_dir().join("activity.log"),st.log.join("\n")); }
 fn hash_seed(seed:&str)->u64{ let mut h=1469598103934665603u64; for b in seed.bytes(){h^=b as u64;h=h.wrapping_mul(1099511628211);} h }
 fn pick<'a>(h:u64,arr:&'a[&'a str])->&'a str{arr[(h as usize)%arr.len()]}
 struct Fp{canvas:i64,audio:i64,webgl_vendor:&'static str,webgl_renderer:&'static str,cores:u32,memory:u32,battery:f64,fonts:Vec<&'static str>,tz:String,lang:String,lat:f64,lon:f64}
@@ -108,6 +109,7 @@ fn fingerprint_script(acc:&Account)->String{
 
 
 fn data_dir() -> PathBuf {
+    if let Ok(d)=std::env::var("MMS_DATA_DIR"){ let d=PathBuf::from(d); let _=std::fs::create_dir_all(d.join("profiles")); return d; }
     let d = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|p| p.join("data")))
@@ -153,16 +155,63 @@ fn decrypt(enc: &str) -> String {
         .unwrap_or_default()
 }
 
+
+// ---------- SQLite local database (single source of truth) ----------
+fn db() -> Connection {
+    let conn = Connection::open(data_dir().join("multi-manager.db")).expect("open sqlite db");
+    let _ = conn.execute_batch(
+      "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+       CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,platform TEXT,name TEXT,login_id TEXT,password_enc TEXT,proxy TEXT,device TEXT,enabled INTEGER,status TEXT,port INTEGER,grp TEXT,tags TEXT,country TEXT,timezone TEXT,language TEXT,seed TEXT,created TEXT,last_opened TEXT,opens INTEGER,warmup_stage INTEGER,warmup_last TEXT,updated_at TEXT);
+       CREATE TABLE IF NOT EXISTS profile_state(account_id TEXT PRIMARY KEY,profile_dir TEXT,device TEXT,proxy TEXT,seed TEXT,fingerprint TEXT,last_opened TEXT,opens INTEGER,warmup_stage INTEGER,updated_at TEXT);
+       CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY AUTOINCREMENT,account_id TEXT,url TEXT,title TEXT,source TEXT,visited_at TEXT);
+       CREATE TABLE IF NOT EXISTS cookies_meta(id INTEGER PRIMARY KEY AUTOINCREMENT,account_id TEXT,cookie_count INTEGER,domains TEXT,checked_at TEXT);
+       CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY AUTOINCREMENT,account_id TEXT,port INTEGER,device TEXT,proxy TEXT,started_at TEXT,ended_at TEXT);
+       CREATE TABLE IF NOT EXISTS activity(id INTEGER PRIMARY KEY AUTOINCREMENT,account_id TEXT,kind TEXT,detail TEXT,at TEXT);
+       CREATE TABLE IF NOT EXISTS posts(id INTEGER PRIMARY KEY AUTOINCREMENT,account_id TEXT,text TEXT,result TEXT,at TEXT);
+       CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY,text TEXT,at TEXT,done INTEGER);");
+    conn
+}
+fn db_event(account_id:&str,kind:&str,detail:&str){ let c=db(); let _=c.execute("INSERT INTO activity(account_id,kind,detail,at) VALUES(?1,?2,?3,?4)",params![account_id,kind,detail,now_str()]); }
+fn db_history(account_id:&str,url:&str,source:&str){ let c=db(); let _=c.execute("INSERT INTO history(account_id,url,title,source,visited_at) VALUES(?1,?2,'',?3,?4)",params![account_id,url,source,now_str()]); db_event(account_id,"visit",&format!("{source}: {url}")); }
+fn db_session(acc:&Account){ let c=db(); let _=c.execute("INSERT INTO sessions(account_id,port,device,proxy,started_at,ended_at) VALUES(?1,?2,?3,?4,?5,'')",params![acc.id,acc.port,acc.device,acc.proxy,now_str()]); }
+fn db_post(account_id:&str,text:&str,result:&str){ let c=db(); let _=c.execute("INSERT INTO posts(account_id,text,result,at) VALUES(?1,?2,?3,?4)",params![account_id,text,result,now_str()]); db_event(account_id,"post",result); }
+fn db_cookies_meta(account_id:&str,count:usize,domains:&str){ let c=db(); let _=c.execute("INSERT INTO cookies_meta(account_id,cookie_count,domains,checked_at) VALUES(?1,?2,?3,?4)",params![account_id,count as i64,domains,now_str()]); }
+fn db_stats()->serde_json::Value{ let c=db(); let q=|t:&str|->i64{c.query_row(&format!("SELECT COUNT(*) FROM {t}"),[],|r|r.get(0)).unwrap_or(0)};
+ let mut hist=vec![]; if let Ok(mut stmt)=c.prepare("SELECT account_id,url,source,visited_at FROM history ORDER BY id DESC LIMIT 20"){ if let Ok(rows)=stmt.query_map([],|r|Ok(serde_json::json!({"account_id":r.get::<_,String>(0)?,"url":r.get::<_,String>(1)?,"source":r.get::<_,String>(2)?,"visited_at":r.get::<_,String>(3)?}))){ for r in rows.flatten(){hist.push(r);} } }
+ serde_json::json!({"db_file":data_dir().join("multi-manager.db").to_string_lossy(),"accounts":q("accounts"),"profile_state":q("profile_state"),"history":q("history"),"cookies_meta":q("cookies_meta"),"sessions":q("sessions"),"activity":q("activity"),"posts":q("posts"),"schedules":q("schedules"),"recent_history":hist}) }
+fn refresh_cookies_meta(acc:&Account)->String{
+ if acc.port==0{return "browser not open".into()}
+ match cdp_send(acc.port,&[(1,"Network.enable",serde_json::json!({})),(2,"Network.getAllCookies",serde_json::json!({}))]){
+  Ok(v)=>{let cookies=v.iter().find(|x|x["id"]==2).and_then(|x|x["result"]["cookies"].as_array().cloned()).unwrap_or_default();
+   let mut domains:Vec<String>=cookies.iter().filter_map(|c|c["domain"].as_str().map(|s|s.to_string())).collect(); domains.sort(); domains.dedup();
+   db_cookies_meta(&acc.id,cookies.len(),&domains.join(",")); format!("{} cookies, {} domains saved to DB",cookies.len(),domains.len())}
+  Err(e)=>format!("cookies check failed: {e}")}}
+
 fn save(st: &State) {
+    { let c=db(); for a in &st.accounts {
+        let _=c.execute("INSERT INTO accounts(id,platform,name,login_id,password_enc,proxy,device,enabled,status,port,grp,tags,country,timezone,language,seed,created,last_opened,opens,warmup_stage,warmup_last,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22) ON CONFLICT(id) DO UPDATE SET platform=excluded.platform,name=excluded.name,login_id=excluded.login_id,password_enc=excluded.password_enc,proxy=excluded.proxy,device=excluded.device,enabled=excluded.enabled,status=excluded.status,port=excluded.port,grp=excluded.grp,tags=excluded.tags,country=excluded.country,timezone=excluded.timezone,language=excluded.language,seed=excluded.seed,last_opened=excluded.last_opened,opens=excluded.opens,warmup_stage=excluded.warmup_stage,warmup_last=excluded.warmup_last,updated_at=excluded.updated_at",
+        params![a.id,a.platform,a.name,a.login_id,a.password_enc,a.proxy,a.device,a.enabled as i64,a.status,a.port,a.group,a.tags,a.country,a.timezone,a.language,a.seed,a.created,a.last_opened,a.opens,a.warmup_stage,a.warmup_last,now_str()]);
+        let fp=fingerprint(a);
+        let _=c.execute("INSERT INTO profile_state(account_id,profile_dir,device,proxy,seed,fingerprint,last_opened,opens,warmup_stage,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(account_id) DO UPDATE SET profile_dir=excluded.profile_dir,device=excluded.device,proxy=excluded.proxy,seed=excluded.seed,fingerprint=excluded.fingerprint,last_opened=excluded.last_opened,opens=excluded.opens,warmup_stage=excluded.warmup_stage,updated_at=excluded.updated_at",
+        params![a.id,data_dir().join("profiles").join(&a.id).to_string_lossy().to_string(),a.device,a.proxy,a.seed,format!("canvas#{} {} cores{} mem{}GB tz={} lang={}",fp.canvas,fp.webgl_renderer,fp.cores,fp.memory,fp.tz,fp.lang),a.last_opened,a.opens,a.warmup_stage,now_str()]);
+    } }
     if let Ok(j) = serde_json::to_string_pretty(&st.accounts) {
         let _ = std::fs::write(data_dir().join("accounts.json"), j);
     }
 }
 fn load() -> Vec<Account> {
-    std::fs::read_to_string(data_dir().join("accounts.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    let c=db();
+    let mut out=vec![];
+    if let Ok(mut stmt)=c.prepare("SELECT id,platform,name,login_id,password_enc,proxy,device,enabled,status,port,grp,tags,country,timezone,language,seed,created,last_opened,opens,warmup_stage,warmup_last FROM accounts ORDER BY rowid"){
+        if let Ok(rows)=stmt.query_map([],|r|Ok(Account{id:r.get(0)?,platform:r.get(1)?,name:r.get(2)?,login_id:r.get(3)?,password_enc:r.get(4)?,proxy:r.get(5)?,device:r.get(6)?,enabled:r.get::<_,i64>(7)?!=0,status:r.get(8)?,port:r.get(9)?,group:r.get(10)?,tags:r.get(11)?,country:r.get(12)?,timezone:r.get(13)?,language:r.get(14)?,seed:r.get(15)?,created:r.get(16)?,last_opened:r.get(17)?,opens:r.get(18)?,warmup_stage:r.get(19)?,warmup_last:r.get(20)?})){
+            for a in rows.flatten(){out.push(a);}
+        }
+    }
+    if !out.is_empty(){return out;}
+    // migrate legacy accounts.json into SQLite once
+    let legacy:Vec<Account>=std::fs::read_to_string(data_dir().join("accounts.json")).ok().and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
+    if !legacy.is_empty(){ let tmp=State{accounts:legacy.clone(),..Default::default()}; save(&tmp); db_event("","migrate",&format!("{} accounts migrated to SQLite",legacy.len())); }
+    legacy
 }
 
 // ---------- import ----------
@@ -330,10 +379,16 @@ fn open_browsers(st: &mut State) -> serde_json::Value {
             .arg(format!("--user-agent={}", dev.ua))
             .arg("--touch-events=enabled")
             .arg("--no-first-run")
+            .args(if std::env::var("MMS_IGNORE_CERT").is_ok(){vec!["--ignore-certificate-errors"]}else{vec![]})
+            .args(if std::env::var("MMS_HEADLESS").is_ok(){vec!["--headless=new","--no-sandbox","--disable-gpu","--disable-dev-shm-usage"]}else{vec![]})
             .arg("--disable-features=Translate");
         let mut note = String::new();
-        if let Some((flag, auth)) = proxy_flag(&acc.proxy) {
-            if auth { match start_proxy_forwarder(&acc.proxy) { Ok(local)=>{cmd.arg(format!("--proxy-server=http://127.0.0.1:{local}")); note=" (proxy auth via local forwarder)".into();} Err(e)=>{cmd.arg(format!("--proxy-server={flag}")); note=format!(" (proxy auth forwarder failed: {e})");} } }
+        // No per-account proxy: honour system/env proxy (with auth via forwarder)
+        let effective_proxy = if acc.proxy.trim().is_empty() {
+            std::env::var("https_proxy").or_else(|_|std::env::var("HTTPS_PROXY")).unwrap_or_default()
+        } else { acc.proxy.clone() };
+        if let Some((flag, auth)) = proxy_flag(&effective_proxy) {
+            if auth { match start_proxy_forwarder(&effective_proxy) { Ok(local)=>{cmd.arg(format!("--proxy-server=http://127.0.0.1:{local}")); note=" (proxy auth via local forwarder)".into();} Err(e)=>{cmd.arg(format!("--proxy-server={flag}")); note=format!(" (proxy auth forwarder failed: {e})");} } }
             else { cmd.arg(format!("--proxy-server={flag}")); }
         }
         acc.opens+=1; acc.last_opened=now_str();
@@ -348,7 +403,7 @@ fn open_browsers(st: &mut State) -> serde_json::Value {
                 acc.status = format!("mobile browser open: {} {}x{}{note}", dev.label, dev.w, dev.h);
                 let (p2, d2, acc2) = (port, dev, acc.clone());
                 std::thread::spawn(move || { let _ = apply_profile(p2, d2, &url, &acc2); });
-                st.children.insert(acc.id.clone(), child);
+                db_session(acc); db_history(&acc.id,platform_url(&acc.platform),"open"); st.children.insert(acc.id.clone(), child);
                 opened += 1;
             }
             Err(e) => acc.status = format!("launch failed: {e}"),
@@ -492,7 +547,7 @@ fn post_all(st: &mut State, text: &str) -> serde_json::Value {
                 Err(e) => acc.status = format!("cdp error: {e}"),
             }
         }
-        results.push(serde_json::json!({"id":acc.id,"status":acc.status}));
+        db_post(&acc.id.clone(),text,&acc.status.clone()); results.push(serde_json::json!({"id":acc.id,"status":acc.status}));
     }
     save(st);
     serde_json::json!({"ok":true,"results":results})
@@ -540,7 +595,7 @@ fn warmup_sites(acc:&Account)->Vec<&'static str>{
  v
 }
 fn human_browse_script()->&'static str{r#"(async()=>{const sleep=ms=>new Promise(r=>setTimeout(r,ms));
- for(let i=0;i<6;i++){window.scrollBy({top:280+Math.random()*520,behavior:'smooth'});await sleep(1400+Math.random()*2600);
+ for(let i=0;i<3;i++){window.scrollBy({top:280+Math.random()*520,behavior:'smooth'});await sleep(700+Math.random()*1200);
   if(Math.random()<.3){window.scrollBy({top:-180-Math.random()*240,behavior:'smooth'});await sleep(900+Math.random()*1500)}}
  window.scrollTo({top:0,behavior:'smooth'});return 'human browse done'})()"#}
 fn warmup_account(acc:&Account)->String{
@@ -551,12 +606,12 @@ fn warmup_account(acc:&Account)->String{
  for url in sites.iter().take(count){
    if cdp_send(acc.port,&[(1,"Page.navigate",serde_json::json!({"url":url}))]).is_ok(){
      std::thread::sleep(Duration::from_secs(3));
-     let _=cdp_eval(acc.port,human_browse_script()); done+=1;
+     let _=cdp_eval(acc.port,human_browse_script()); db_history(&acc.id,url,"warmup"); done+=1;
      std::thread::sleep(Duration::from_millis(800));
    }
  }
  let _=cdp_send(acc.port,&[(1,"Page.navigate",serde_json::json!({"url":platform_url(&acc.platform)}))]);
- format!("warm-up stage {} done: {} real sites visited, history/cookies saved in profile",stage+1,done)
+ let ck=refresh_cookies_meta(acc); db_history(&acc.id,platform_url(&acc.platform),"warmup-return"); format!("warm-up stage {} done: {} real sites visited, history/cookies saved in profile + DB ({ck})",stage+1,done)
 }
 fn parse_proxy(proxy:&str)->Option<(String,String,String,String)>{
  let (scheme,rest)=proxy.trim().split_once("://").unwrap_or(("http",proxy.trim()));
@@ -585,10 +640,13 @@ fn start_proxy_forwarder(proxy:&str)->Result<u16,String>{
      let _=client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n");
    } else {
      let auth=B64.encode(format!("{user}:{pass}"));
-     let mut lines:Vec<String>=req.lines().map(|l|l.to_string()).collect();
+     let mut lines:Vec<String>=req.lines().filter(|l|!l.is_empty()).map(|l|l.to_string()).collect();
      lines.insert(1,format!("Proxy-Authorization: Basic {auth}"));
      let _=upstream.write_all((lines.join("\r\n")+"\r\n\r\n").as_bytes());
-     if req.starts_with("CONNECT"){ let mut r=[0u8;4096]; let rn=upstream.read(&mut r).unwrap_or(0); let _=client.write_all(&r[..rn]); }
+     if req.starts_with("CONNECT"){ let mut resp=Vec::new(); let mut r=[0u8;4096];
+       loop{ let rn=upstream.read(&mut r).unwrap_or(0); if rn==0{break} resp.extend_from_slice(&r[..rn]);
+         if resp.windows(4).any(|w|w==b"\r\n\r\n")||resp.len()>16384{break} }
+       let _=client.write_all(&resp); }
    }
    let mut up2=upstream.try_clone().unwrap(); let mut cl2=client.try_clone().unwrap();
    std::thread::spawn(move||{let _=std::io::copy(&mut cl2,&mut up2);});
@@ -603,6 +661,58 @@ fn cookies_export(port:u16)->String{
 fn cookies_import(port:u16,enc:&str)->String{
  let raw=decrypt(enc); let cookies:serde_json::Value=serde_json::from_str(&raw).unwrap_or_default();
  match cdp_send(port,&[(1,"Network.enable",serde_json::json!({})),(2,"Network.setCookies",serde_json::json!({"cookies":cookies}))]){Ok(_)=>"cookies imported".into(),Err(e)=>e}}
+
+
+fn warmup_all(st:&mut State)->String{
+ let mut threads=vec![];
+ for a in st.accounts.iter().filter(|a|a.enabled){ let acc=a.clone(); threads.push(std::thread::spawn(move||{let r=warmup_account(&acc); (acc.id.clone(),r)})); }
+ let mut res=vec![];
+ for t in threads{ if let Ok((id,r))=t.join(){ for a in st.accounts.iter_mut(){ if a.id==id{a.warmup_stage+=1;a.warmup_last=now_str();a.status=r.clone();} } res.push(r);} }
+ save(st); res.join(" | ")
+}
+fn open_url_all(st:&mut State,url:&str)->String{
+ let url=url.trim(); if !(url.starts_with("https://")||url.starts_with("http://")){return "invalid URL: must start https://".into()}
+ let mut threads=vec![]; let mut n=0;
+ for acc in st.accounts.iter_mut().filter(|a|a.enabled){
+   if acc.port==0{acc.status="browser not open".into(); continue}
+   let (port,id,url2)=(acc.port,acc.id.clone(),url.to_string());
+   acc.status=format!("opening {url}");
+   threads.push(std::thread::spawn(move||{ let r=cdp_send(port,&[(1,"Page.navigate",serde_json::json!({"url":url2}))]); (id,r) }));
+   n+=1;
+ }
+ let mut ok=0; for t in threads{ if let Ok((id,r))=t.join(){ match r{Ok(_)=>{ok+=1; db_history(&id,url,"post-url");} Err(e)=>db_event(&id,"open-url-error",&e)} } }
+ for acc in st.accounts.iter_mut().filter(|a|a.enabled&&a.port>0){acc.status=format!("opened {url}");}
+ save(st); format!("opened in {ok}/{n} ON browsers: {url}")
+}
+fn close_all(st:&mut State)->String{ let mut n=0; for (id,mut child) in st.children.drain(){ let _=child.kill(); db_event(&id,"close","browser closed from panel"); n+=1; }
+ for a in st.accounts.iter_mut(){a.port=0; a.status="closed".into();} save(st); format!("closed {n} browsers") }
+fn ai_command(st:&mut State,cmd:&str)->String{
+ let c=cmd.trim(); let low=c.to_lowercase();
+ db_event("","ai-command",c);
+ // extract URL
+ let url=c.split_whitespace().find(|w|w.starts_with("https://")||w.starts_with("http://")).unwrap_or("");
+ let result=if low.contains("like")||low.contains("comment")||low.contains("view")&&low.contains("increase"){
+   "not supported: automated like/comment/view engagement is not implemented".to_string()
+ } else if !url.is_empty() && (low.contains("open")||low.contains("url")||low.contains("link")||low.contains("post")){
+   open_url_all(st,url)
+ } else if low.contains("warm") {
+   warmup_all(st)
+ } else if low.contains("close")||low.contains("stop all") {
+   close_all(st)
+ } else if low.contains("status")||low.contains("check") {
+   let on=st.accounts.iter().filter(|a|a.enabled).count(); let open=st.accounts.iter().filter(|a|a.port>0).count();
+   format!("{} accounts, {} ON, {} browsers open, DB: {}",st.accounts.len(),on,open,db_stats())
+ } else if low.contains("post") {
+   let text=c.splitn(2,':').nth(1).map(|t|t.trim()).filter(|t|!t.is_empty()).unwrap_or("");
+   if text.is_empty(){"write command like: post: your text here".into()}else{let r=post_all(st,text); format!("post broadcast: {r}")}
+ } else if low.contains("open") {
+   let r=open_browsers(st); format!("open browsers: {r}")
+ } else {
+   "commands: 'open all' · 'open https://... in all' · 'warm-up' · 'post: your text' · 'check status' · 'close all'".into()
+ };
+ db_event("","ai-result",&result); log(st,&format!("AI command: {c} -> {result}")); result
+}
+
 // ---------- HTTP ----------
 fn public_accounts(st: &State) -> serde_json::Value {
     serde_json::json!(st.accounts.iter().map(|a| serde_json::json!({
@@ -688,9 +798,8 @@ fn handle(st: Arc<Mutex<State>>, method: &str, path: &str, body: &str) -> (Strin
             let r = post_all(&mut st, &text);
             json(serde_json::json!({"result":r,"accounts":public_accounts(&st)}))
         }
-        ("POST", "/api/warmup") => { let mut res=vec![];
-            for a in st.accounts.iter_mut().filter(|a|a.enabled){ let r=warmup_account(a); a.warmup_stage+=1; a.warmup_last=now_str(); a.status=r.clone(); res.push(r); }
-            save(&st); log(&mut st,"warm-up run"); json(serde_json::json!({"ok":true,"result":res.join(" | "),"accounts":public_accounts(&st)})) }
+        ("POST", "/api/warmup") => { let r=warmup_all(&mut st);
+            log(&mut st,"warm-up run"); json(serde_json::json!({"ok":true,"result":r,"accounts":public_accounts(&st),"stats":db_stats()})) }
         ("POST", "/api/bulk") => { let on=req["enabled"].as_bool().unwrap_or(true); let grp=req["group"].as_str().unwrap_or("");
             for a in st.accounts.iter_mut(){ if grp.is_empty()||a.group==grp {a.enabled=on;} } save(&st); log(&mut st,&format!("bulk {}",if on{"ON"}else{"OFF"}));
             json(serde_json::json!({"ok":true,"accounts":public_accounts(&st)})) }
@@ -702,7 +811,7 @@ fn handle(st: Arc<Mutex<State>>, method: &str, path: &str, body: &str) -> (Strin
         ("POST", "/api/cookies-import") => { let id=req["id"].as_str().unwrap_or(""); let port=st.accounts.iter().find(|a|a.id==id).map(|a|a.port).unwrap_or(0);
             json(serde_json::json!({"ok":true,"result":if port>0{cookies_import(port,req["data"].as_str().unwrap_or(""))}else{"browser not open".into()}})) }
         ("POST", "/api/schedule") => { let sc=Schedule{id:format!("sch-{}",now_str()),text:req["text"].as_str().unwrap_or("").into(),at:req["at"].as_str().unwrap_or("").into(),done:false};
-            st.schedules.push(sc); let _=std::fs::write(data_dir().join("schedules.json"),serde_json::to_string(&st.schedules).unwrap_or_default()); log(&mut st,"post scheduled");
+            {let c=db(); let _=c.execute("INSERT OR REPLACE INTO schedules(id,text,at,done) VALUES(?1,?2,?3,0)",params![sc.id,sc.text,sc.at]);} st.schedules.push(sc); let _=std::fs::write(data_dir().join("schedules.json"),serde_json::to_string(&st.schedules).unwrap_or_default()); log(&mut st,"post scheduled");
             json(serde_json::json!({"ok":true,"schedules":st.schedules})) }
         ("GET", "/api/log") => json(serde_json::json!({"log":st.log,"schedules":st.schedules})),
         ("POST", "/api/backup") => { let data=encrypt(&serde_json::to_string(&st.accounts).unwrap_or_default()); log(&mut st,"encrypted backup exported");
@@ -710,6 +819,22 @@ fn handle(st: Arc<Mutex<State>>, method: &str, path: &str, body: &str) -> (Strin
         ("POST", "/api/restore") => { let raw=decrypt(req["data"].as_str().unwrap_or(""));
             if let Ok(accs)=serde_json::from_str::<Vec<Account>>(&raw){ st.accounts=accs; save(&st); log(&mut st,"backup restored"); }
             json(serde_json::json!({"ok":true,"accounts":public_accounts(&st)})) }
+        ("POST", "/api/open-url") => { let url=req["url"].as_str().unwrap_or("").to_string(); let r=open_url_all(&mut st,&url); log(&mut st,&r);
+            json(serde_json::json!({"ok":true,"result":r,"accounts":public_accounts(&st),"stats":db_stats()})) }
+        ("POST", "/api/ai-command") => { let cmd=req["command"].as_str().unwrap_or("").to_string(); let r=ai_command(&mut st,&cmd);
+            json(serde_json::json!({"ok":true,"result":r,"accounts":public_accounts(&st),"stats":db_stats()})) }
+        ("POST", "/api/close-all") => { let r=close_all(&mut st); json(serde_json::json!({"ok":true,"result":r,"accounts":public_accounts(&st)})) }
+        ("GET", "/api/db-stats") => json(db_stats()),
+        ("POST", "/api/history") => { let id=req["id"].as_str().unwrap_or(""); let c=db(); let mut hist=vec![];
+            if let Ok(mut stmt)=c.prepare("SELECT url,source,visited_at FROM history WHERE account_id=?1 ORDER BY id DESC LIMIT 100"){ if let Ok(rows)=stmt.query_map(params![id],|r|Ok(serde_json::json!({"url":r.get::<_,String>(0)?,"source":r.get::<_,String>(1)?,"visited_at":r.get::<_,String>(2)?}))){ for r in rows.flatten(){hist.push(r);} } }
+            json(serde_json::json!({"ok":true,"history":hist,"stats":db_stats()})) }
+        ("POST", "/api/cookies-refresh") => { let mut res=vec![]; for a in st.accounts.iter().filter(|a|a.enabled){ res.push(format!("{}: {}",a.name,refresh_cookies_meta(a))); } save(&st);
+            json(serde_json::json!({"ok":true,"result":res.join(" | "),"stats":db_stats(),"accounts":public_accounts(&st)})) }
+        ("POST", "/api/screenshot") => { let id=req["id"].as_str().unwrap_or(""); let port=st.accounts.iter().find(|a|a.id==id).map(|a|a.port).unwrap_or(0);
+            if port==0 { json(serde_json::json!({"ok":false,"error":"browser not open"})) } else {
+              match cdp_send(port,&[(1,"Page.enable",serde_json::json!({})),(2,"Page.captureScreenshot",serde_json::json!({"format":"png","captureBeyondViewport":false}))]){
+                Ok(v)=>{let data=v.iter().find(|x|x["id"]==2).and_then(|x|x["result"]["data"].as_str()).unwrap_or("").to_string(); db_event(id,"screenshot","panel screenshot captured"); json(serde_json::json!({"ok":true,"png_base64":data}))}
+                Err(e)=>json(serde_json::json!({"ok":false,"error":e})) } } }
         _ => ("text/plain".into(), "not found".into()),
     }
 }
@@ -723,9 +848,11 @@ fn main() {
           for sc in g.schedules.iter_mut(){ if !sc.done && !sc.at.is_empty() && sc.at<=now {sc.done=true; d.push(sc.clone());} }
           if !d.is_empty(){let _=std::fs::write(data_dir().join("schedules.json"),serde_json::to_string(&g.schedules).unwrap_or_default());} d};
         for sc in due { let mut g=st2.lock().unwrap(); post_all(&mut g,&sc.text); log(&mut g,"scheduled post sent"); } }); }
-    let listener = TcpListener::bind("127.0.0.1:8765").expect("bind 127.0.0.1:8765");
-    let url = "http://127.0.0.1:8765";
-    println!("Multi Manager Social Media panel: {url}");
+    let port:u16=std::env::var("MMS_PORT").ok().and_then(|v|v.parse().ok()).unwrap_or(8765);
+    let listener = TcpListener::bind(("127.0.0.1",port)).expect("bind panel");
+    let url_owned=format!("http://127.0.0.1:{port}"); let url=&url_owned;
+    println!("Multi Manager Social Media panel: {url}"); println!("Local database: {}",data_dir().join("multi-manager.db").display()); let _=db_stats();
+    if std::env::var("MMS_NO_OPEN").is_err(){
     // open default browser (best effort)
     #[cfg(windows)]
     let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn();
@@ -733,6 +860,7 @@ fn main() {
     let _ = Command::new("open").arg(url).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
     let _ = Command::new("xdg-open").arg(url).spawn();
+    }
 
     for stream in listener.incoming() {
         let Ok(mut s) = stream else { continue };
