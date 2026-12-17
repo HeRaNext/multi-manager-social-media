@@ -29,8 +29,16 @@ struct Account {
     device: String,
     enabled: bool,
     status: String,
-    #[serde(default)]
-    port: u16,
+    #[serde(default)] port: u16,
+    #[serde(default)] group: String,
+    #[serde(default)] tags: String,
+    #[serde(default)] country: String,
+    #[serde(default)] timezone: String,
+    #[serde(default)] language: String,
+    #[serde(default)] seed: String,
+    #[serde(default)] created: String,
+    #[serde(default)] last_opened: String,
+    #[serde(default)] opens: u32, #[serde(default)] warmup_stage: u32, #[serde(default)] warmup_last: String,
 }
 
 fn default_device() -> String { "pixel-8".into() }
@@ -48,11 +56,56 @@ const DEVICES: &[Device] = &[
 ];
 fn device(id:&str)->Device{DEVICES.iter().find(|d|d.id==id).copied().unwrap_or(DEVICES[0])}
 
+#[derive(Clone,Serialize,Deserialize,Default)]
+struct Schedule { id:String, text:String, at:String, done:bool }
 #[derive(Default)]
 struct State {
     accounts: Vec<Account>,
     children: HashMap<String, Child>,
+    log: Vec<String>,
+    schedules: Vec<Schedule>,
 }
+fn now_str()->String{ let t=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d|d.as_secs()).unwrap_or(0); format!("{t}") }
+fn log(st:&mut State,msg:&str){ st.log.push(format!("[{}] {}",now_str(),msg)); if st.log.len()>500{st.log.drain(0..100);} let _=std::fs::write(data_dir().join("activity.log"),st.log.join("\n")); }
+fn hash_seed(seed:&str)->u64{ let mut h=1469598103934665603u64; for b in seed.bytes(){h^=b as u64;h=h.wrapping_mul(1099511628211);} h }
+fn pick<'a>(h:u64,arr:&'a[&'a str])->&'a str{arr[(h as usize)%arr.len()]}
+struct Fp{canvas:i64,audio:i64,webgl_vendor:&'static str,webgl_renderer:&'static str,cores:u32,memory:u32,battery:f64,fonts:Vec<&'static str>,tz:String,lang:String,lat:f64,lon:f64}
+fn fingerprint(acc:&Account)->Fp{
+ let seed=if acc.seed.is_empty(){&acc.id}else{&acc.seed}; let h=hash_seed(seed); let dev=device(&acc.device); let ios=dev.platform=="iPhone";
+ let (tz,lang,lat,lon)=match acc.country.to_uppercase().as_str(){
+  "BD"=>("Asia/Dhaka","bn-BD",23.8103,90.4125),"IN"=>("Asia/Kolkata","en-IN",28.6139,77.2090),
+  "PK"=>("Asia/Karachi","ur-PK",24.8608,67.0011),"GB"|"UK"=>("Europe/London","en-GB",51.5074,-0.1278),
+  "AE"=>("Asia/Dubai","ar-AE",25.2048,55.2708),"SA"=>("Asia/Riyadh","ar-SA",24.7136,46.6753),
+  "MY"=>("Asia/Kuala_Lumpur","ms-MY",3.139,101.6869),"ID"=>("Asia/Jakarta","id-ID",-6.2088,106.8456),
+  "PH"=>("Asia/Manila","en-PH",14.5995,120.9842),"KE"=>("Africa/Nairobi","en-KE",-1.2921,36.8219),
+  _=>("America/New_York","en-US",40.7128,-74.0060)};
+ Fp{canvas:(h%997) as i64,audio:((h>>8)%997) as i64,
+  webgl_vendor:if ios{"Apple Inc."}else{"Google Inc. (Qualcomm)"},
+  webgl_renderer:if ios{pick(h,&["Apple GPU","Apple A16 GPU","Apple A17 Pro GPU"])}else{pick(h,&["ANGLE (Qualcomm, Adreno (TM) 730, OpenGL ES 3.2)","ANGLE (Qualcomm, Adreno (TM) 740, OpenGL ES 3.2)","ANGLE (ARM, Mali-G710, OpenGL ES 3.2)"])},
+  cores:pick(h,&["4","6","8","8"]).parse().unwrap(),memory:pick(h>>4,&["4","6","8","8"]).parse().unwrap(),
+  battery:0.35+((h>>12)%60) as f64/100.0,
+  fonts:if ios{vec!["-apple-system","Helvetica Neue","Arial","Times New Roman","Courier New","Georgia"]}else{vec!["Roboto","Noto Sans","Arial","Helvetica","Times New Roman","Courier New","Droid Sans"]},
+  tz:if acc.timezone.is_empty(){tz.into()}else{acc.timezone.clone()},
+  lang:if acc.language.is_empty(){lang.into()}else{acc.language.clone()},lat,lon}
+}
+fn fingerprint_script(acc:&Account)->String{
+ let fp=fingerprint(acc); let dev=device(&acc.device);
+ format!(r#"(()=>{{const S={};const rnd=n=>{{let x=S+n; x^=x<<13;x^=x>>17;x^=x<<5;return ((x>>>0)%1000)/1000}};
+ const def=(o,k,v)=>{{try{{Object.defineProperty(o,k,{{get:()=>v,configurable:true}})}}catch(e){{}}}};
+ def(navigator,'hardwareConcurrency',{});def(navigator,'deviceMemory',{});def(navigator,'language',{});def(navigator,'languages',[{},'en']);
+ def(navigator,'platform',{});def(navigator,'maxTouchPoints',5);def(navigator,'vendor',{});
+ def(screen,'width',{});def(screen,'height',{});def(screen,'availWidth',{});def(screen,'availHeight',{});
+ try{{const o=HTMLCanvasElement.prototype.toDataURL;HTMLCanvasElement.prototype.toDataURL=function(...a){{const c=this.getContext('2d');if(c){{const d=c.getImageData(0,0,Math.min(8,this.width),Math.min(8,this.height));for(let i=0;i<d.data.length;i+=4)d.data[i]=(d.data[i]+Math.floor(rnd(i)*2))%256;c.putImageData(d,0,0)}}return o.apply(this,a)}}}}catch(e){{}}
+ try{{const gp=WebGLRenderingContext.prototype.getParameter;WebGLRenderingContext.prototype.getParameter=function(p){{if(p===37445)return {};if(p===37446)return {};return gp.call(this,p)}};
+ const gp2=WebGL2RenderingContext.prototype.getParameter;WebGL2RenderingContext.prototype.getParameter=function(p){{if(p===37445)return {};if(p===37446)return {};return gp2.call(this,p)}}}}catch(e){{}}
+ try{{const AC=window.AudioContext||window.webkitAudioContext;if(AC){{const oc=AC.prototype.createOscillator;AC.prototype.createOscillator=function(){{const o=oc.call(this);const f=o.frequency.value;o.frequency.value=f+ (rnd(7)-.5)*0.001;return o}}}}}}catch(e){{}}
+ try{{const fonts={};const chk=document.fonts.check.bind(document.fonts);document.fonts.check=(f,t)=>{{const name=(f||'').split(' ').pop().replace(/["']/g,'');return fonts.includes(name)||chk(f,t)}}}}catch(e){{}}
+ try{{navigator.getBattery=()=>Promise.resolve({{level:{},charging:false,chargingTime:Infinity,dischargingTime:7200,addEventListener:()=>{{}}}})}}catch(e){{}}
+ try{{if(navigator.mediaDevices)navigator.mediaDevices.enumerateDevices=()=>Promise.resolve([{{kind:'audioinput',label:'',deviceId:'default',groupId:'g1'}},{{kind:'videoinput',label:'',deviceId:'cam1',groupId:'g1'}},{{kind:'audiooutput',label:'',deviceId:'default',groupId:'g1'}}])}}catch(e){{}}
+ try{{const o=RTCPeerConnection;window.RTCPeerConnection=function(c){{if(c)c.iceServers=[];return new o(c)}};window.RTCPeerConnection.prototype=o.prototype}}catch(e){{}}
+}})()"#,fp.canvas*7919+fp.audio,fp.cores,fp.memory,js_str(&fp.lang),js_str(&fp.lang),js_str(dev.platform),js_str(if dev.platform=="iPhone"{"Apple Computer, Inc."}else{"Google Inc."}),dev.w,dev.h,dev.w,dev.h,js_str(fp.webgl_vendor),js_str(fp.webgl_renderer),js_str(fp.webgl_vendor),js_str(fp.webgl_renderer),serde_json::to_string(&fp.fonts).unwrap(),fp.battery)
+}
+
 
 fn data_dir() -> PathBuf {
     let d = std::env::current_exe()
@@ -168,17 +221,19 @@ fn import_rows(rows: Vec<Vec<String>>, st: &mut State) -> usize {
         if st.accounts.iter().any(|a| a.platform == platform && a.login_id == login_id) {
             continue;
         }
+        let group=r.get(6).cloned().unwrap_or_default(); let tags=r.get(7).cloned().unwrap_or_default();
+        let country=r.get(8).cloned().unwrap_or_default(); let timezone=r.get(9).cloned().unwrap_or_default(); let language=r.get(10).cloned().unwrap_or_default();
         st.accounts.push(Account {
             id,
             platform: platform.to_lowercase(),
             name,
-            login_id,
+            login_id: login_id.clone(),
             password_enc: encrypt(&password),
             proxy,
             device: device_id,
-            enabled: true,
-            status: "imported".into(),
-            port: 0,
+            enabled: true, status: "imported".into(), port: 0,
+            group, tags, country, timezone, language,
+            seed: format!("{}-{}-{}",platform.clone(),login_id.clone(),now_str()), created: now_str(), last_opened: String::new(), opens: 0, warmup_stage: 0, warmup_last: String::new(),
         });
         added += 1;
     }
@@ -278,18 +333,21 @@ fn open_browsers(st: &mut State) -> serde_json::Value {
             .arg("--disable-features=Translate");
         let mut note = String::new();
         if let Some((flag, auth)) = proxy_flag(&acc.proxy) {
-            cmd.arg(format!("--proxy-server={flag}"));
-            if auth {
-                note = " (proxy auth: see README)".into();
-            }
+            if auth { match start_proxy_forwarder(&acc.proxy) { Ok(local)=>{cmd.arg(format!("--proxy-server=http://127.0.0.1:{local}")); note=" (proxy auth via local forwarder)".into();} Err(e)=>{cmd.arg(format!("--proxy-server={flag}")); note=format!(" (proxy auth forwarder failed: {e})");} } }
+            else { cmd.arg(format!("--proxy-server={flag}")); }
         }
+        acc.opens+=1; acc.last_opened=now_str();
+        // Persistent identity: profile dir is permanent per account; never cleared.
+        let _=std::fs::create_dir_all(&profile);
+        seed_profile_files(&profile,acc);
+        let warm=profile.join("WARMUP.txt"); if !warm.exists(){let _=std::fs::write(&warm,format!("platform={} device={} seed={} created={}\nBookmarks/history/cookies/session live in this profile and are reused every launch.",acc.platform,acc.device,acc.seed,acc.created));}
         let url = platform_url(&acc.platform).to_string();
         cmd.arg("about:blank");
         match cmd.spawn() {
             Ok(child) => {
                 acc.status = format!("mobile browser open: {} {}x{}{note}", dev.label, dev.w, dev.h);
-                let (p2, d2) = (port, dev);
-                std::thread::spawn(move || { let _ = apply_mobile(p2, d2, &url); });
+                let (p2, d2, acc2) = (port, dev, acc.clone());
+                std::thread::spawn(move || { let _ = apply_profile(p2, d2, &url, &acc2); });
                 st.children.insert(acc.id.clone(), child);
                 opened += 1;
             }
@@ -330,7 +388,8 @@ fn cdp_send(port: u16, cmds: &[(u64, &str, serde_json::Value)]) -> Result<Vec<se
 
 /// Make the window a real mobile device for the site: viewport, touch,
 /// mobile UA + client hints, then navigate to the mobile URL.
-fn apply_mobile(port: u16, dev: Device, url: &str) -> Result<(), String> {
+fn apply_profile(port: u16, dev: Device, url: &str, acc: &Account) -> Result<(), String> {
+    let fp=fingerprint(acc);
     let android = dev.platform == "Android";
     let metadata = if android { serde_json::json!({"brands":[{"brand":"Google Chrome","version":"131"},{"brand":"Chromium","version":"131"},{"brand":"Not_A Brand","version":"24"}],"fullVersionList":[{"brand":"Google Chrome","version":"131.0.6778.135"}],"platform":"Android","platformVersion":"14.0.0","architecture":"","model":dev.model,"mobile":true}) } else { serde_json::json!({"brands":[{"brand":"Safari","version":"17"}],"platform":"iOS","platformVersion":"17.5","architecture":"","model":dev.model,"mobile":true}) };
     cdp_send(port, &[
@@ -339,7 +398,13 @@ fn apply_mobile(port: u16, dev: Device, url: &str) -> Result<(), String> {
         (3, "Emulation.setUserAgentOverride", serde_json::json!({"userAgent":dev.ua,"acceptLanguage":"en-US,en;q=0.9","platform":dev.platform,"userAgentMetadata":metadata})),
         (4, "Emulation.setTouchEmulationEnabled", serde_json::json!({"enabled":true,"maxTouchPoints":5})),
         (5, "Emulation.setEmitTouchEventsForMouse", serde_json::json!({"enabled":true,"configuration":"mobile"})),
-        (6, "Page.navigate", serde_json::json!({"url":url})),
+        (6, "Emulation.setTimezoneOverride", serde_json::json!({"timezoneId":fp.tz})),
+        (7, "Emulation.setLocaleOverride", serde_json::json!({"locale":fp.lang})),
+        (8, "Emulation.setGeolocationOverride", serde_json::json!({"latitude":fp.lat,"longitude":fp.lon,"accuracy":50})),
+        (9, "Browser.grantPermissions", serde_json::json!({"permissions":["geolocation"]})),
+        (10, "Page.addScriptToEvaluateOnNewDocument", serde_json::json!({"source":fingerprint_script(acc)})),
+        (11, "Network.enable", serde_json::json!({})),
+        (12, "Page.navigate", serde_json::json!({"url":url})),
     ])?;
     Ok(())
 }
@@ -386,7 +451,7 @@ fn account_script(acc: &Account, post: &str) -> String {
     let text = js_str(post);
     format!(
         r#"(async () => {{
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const sleep = ms => new Promise(r => setTimeout(r, ms)); const humanType=async(el,v)=>{{el.focus();for(const ch of v){{document.execCommand('insertText',false,ch);await sleep(45+Math.random()*130)}}el.dispatchEvent(new Event('input',{{bubbles:true}}))}}; await sleep(400+Math.random()*900);
   const body = document.body ? document.body.innerText.toLowerCase() : '';
   if (/captcha|two-factor|2-step|verification code|checkpoint|confirm your identity/.test(body))
     return 'needs-manual: captcha/2FA/checkpoint detected, solve in window';
@@ -398,7 +463,7 @@ fn account_script(acc: &Account, post: &str) -> String {
   const email = document.querySelector('input[type=email], input[name=email], input[name=username], input#email, input[autocomplete=username]');
   const pw = document.querySelector('input[type=password]');
   if (email && pw) {{
-    setVal(email, {login}); setVal(pw, {pass});
+    await humanType(email,{login}); await humanType(pw,{pass});
     await sleep(600);
     const btn = document.querySelector('button[type=submit], button[name=login], input[type=submit], #loginbutton');
     if (btn) btn.click();
@@ -406,7 +471,7 @@ fn account_script(acc: &Account, post: &str) -> String {
   }}
   const box = document.querySelector('[contenteditable=true][role=textbox], div[aria-label*="mind" i], div[aria-label*="Create a post" i], textarea[placeholder*="post" i], textarea');
   if (!box) return 'no post box found (login state or layout changed)';
-  box.focus(); document.execCommand('insertText', false, {text});
+  box.focus(); for(const ch of {text}){{document.execCommand('insertText',false,ch); await sleep(35+Math.random()*110); if(ch===' ')await sleep(80+Math.random()*220);}}
   await sleep(800);
   const postBtn = [...document.querySelectorAll('button, div[role=button]')]
     .find(b => /^(post|publish|tweet)$/i.test((b.innerText||'').trim()));
@@ -451,11 +516,98 @@ fn proxy_test(proxy: &str) -> String {
     }
 }
 
+
+
+fn seed_profile_files(profile:&Path,acc:&Account){
+ let def=profile.join("Default"); let _=std::fs::create_dir_all(def.join("Downloads")); let _=std::fs::create_dir_all(profile.join("Downloads"));
+ let bm=def.join("Bookmarks");
+ if !bm.exists(){
+  let sites=[("Facebook","https://m.facebook.com"),("YouTube","https://m.youtube.com"),("Instagram","https://www.instagram.com"),("Google","https://www.google.com"),("Wikipedia","https://en.wikipedia.org")];
+  let children:Vec<_>=sites.iter().enumerate().map(|(i,(n,u))|serde_json::json!({"date_added":"13350000000000000","id":format!("{}",i+5),"name":n,"type":"url","url":u})).collect();
+  let v=serde_json::json!({"checksum":"","roots":{"bookmark_bar":{"children":children,"date_added":"13350000000000000","date_modified":"0","id":"1","name":"Bookmarks bar","type":"folder"},"other":{"children":[],"date_added":"13350000000000000","date_modified":"0","id":"2","name":"Other bookmarks","type":"folder"},"synced":{"children":[],"date_added":"13350000000000000","date_modified":"0","id":"3","name":"Mobile bookmarks","type":"folder"}},"version":1});
+  let _=std::fs::write(bm,v.to_string());
+ }
+ let pref=def.join("Preferences");
+ if !pref.exists(){
+  let v=serde_json::json!({"session":{"restore_on_startup":1},"download":{"default_directory":profile.join("Downloads").to_string_lossy(),"prompt_for_download":false},"bookmark_bar":{"show_on_all_tabs":true},"intl":{"accept_languages":fingerprint(acc).lang},"profile":{"exit_type":"Normal"}});
+  let _=std::fs::write(pref,v.to_string());
+ }
+}
+fn warmup_sites(acc:&Account)->Vec<&'static str>{
+ let h=hash_seed(&acc.seed);
+ let mut v=vec![platform_url(&acc.platform),"https://www.google.com","https://m.youtube.com","https://en.wikipedia.org","https://www.bbc.com/news","https://weather.com"];
+ if h%2==0{v.push("https://www.instagram.com");} if h%3==0{v.push("https://www.amazon.com");} if h%5==0{v.push("https://maps.google.com");}
+ v
+}
+fn human_browse_script()->&'static str{r#"(async()=>{const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+ for(let i=0;i<6;i++){window.scrollBy({top:280+Math.random()*520,behavior:'smooth'});await sleep(1400+Math.random()*2600);
+  if(Math.random()<.3){window.scrollBy({top:-180-Math.random()*240,behavior:'smooth'});await sleep(900+Math.random()*1500)}}
+ window.scrollTo({top:0,behavior:'smooth'});return 'human browse done'})()"#}
+fn warmup_account(acc:&Account)->String{
+ if acc.port==0{return "browser not open".into()}
+ let stage=acc.warmup_stage; let sites=warmup_sites(acc);
+ let count=match stage{0=>3,1=>5,_=>sites.len()};
+ let mut done=0;
+ for url in sites.iter().take(count){
+   if cdp_send(acc.port,&[(1,"Page.navigate",serde_json::json!({"url":url}))]).is_ok(){
+     std::thread::sleep(Duration::from_secs(3));
+     let _=cdp_eval(acc.port,human_browse_script()); done+=1;
+     std::thread::sleep(Duration::from_millis(800));
+   }
+ }
+ let _=cdp_send(acc.port,&[(1,"Page.navigate",serde_json::json!({"url":platform_url(&acc.platform)}))]);
+ format!("warm-up stage {} done: {} real sites visited, history/cookies saved in profile",stage+1,done)
+}
+fn parse_proxy(proxy:&str)->Option<(String,String,String,String)>{
+ let (scheme,rest)=proxy.trim().split_once("://").unwrap_or(("http",proxy.trim()));
+ let (auth,host)=match rest.rsplit_once('@'){Some((a,h))=>(a.to_string(),h.to_string()),None=>(String::new(),rest.to_string())};
+ let (user,pass)=auth.split_once(':').map(|(u,p)|(u.to_string(),p.to_string())).unwrap_or_default();
+ Some((scheme.to_lowercase(),host,user,pass))
+}
+fn start_proxy_forwarder(proxy:&str)->Result<u16,String>{
+ let (scheme,host,user,pass)=parse_proxy(proxy).ok_or("bad proxy")?;
+ let listener=TcpListener::bind("127.0.0.1:0").map_err(|e|e.to_string())?; let port=listener.local_addr().map_err(|e|e.to_string())?.port();
+ std::thread::spawn(move||{ for stream in listener.incoming(){ let Ok(mut client)=stream else{continue};
+  let (scheme,host,user,pass)=(scheme.clone(),host.clone(),user.clone(),pass.clone());
+  std::thread::spawn(move||{
+   let mut buf=[0u8;8192]; let n=client.read(&mut buf).unwrap_or(0); if n==0{return}
+   let req=String::from_utf8_lossy(&buf[..n]).into_owned();
+   let mut upstream=match TcpStream::connect(&host){Ok(u)=>u,Err(_)=>return};
+   if scheme.starts_with("socks"){
+     let _=upstream.write_all(&[5,1,2]); let mut r=[0u8;2]; let _=upstream.read_exact(&mut r);
+     let mut a=vec![1,user.len() as u8]; a.extend(user.bytes()); a.push(pass.len() as u8); a.extend(pass.bytes()); let _=upstream.write_all(&a);
+     let mut r2=[0u8;2]; let _=upstream.read_exact(&mut r2);
+     // parse CONNECT target from request line
+     let target=req.split_whitespace().nth(1).unwrap_or("").to_string();
+     let (th,tp)=target.rsplit_once(':').unwrap_or((&target,"443"));
+     let mut c=vec![5,1,0,3,th.len() as u8]; c.extend(th.bytes()); let pnum:u16=tp.parse().unwrap_or(443); c.extend(pnum.to_be_bytes()); let _=upstream.write_all(&c);
+     let mut resp=[0u8;10]; let _=upstream.read(&mut resp);
+     let _=client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n");
+   } else {
+     let auth=B64.encode(format!("{user}:{pass}"));
+     let mut lines:Vec<String>=req.lines().map(|l|l.to_string()).collect();
+     lines.insert(1,format!("Proxy-Authorization: Basic {auth}"));
+     let _=upstream.write_all((lines.join("\r\n")+"\r\n\r\n").as_bytes());
+     if req.starts_with("CONNECT"){ let mut r=[0u8;4096]; let rn=upstream.read(&mut r).unwrap_or(0); let _=client.write_all(&r[..rn]); }
+   }
+   let mut up2=upstream.try_clone().unwrap(); let mut cl2=client.try_clone().unwrap();
+   std::thread::spawn(move||{let _=std::io::copy(&mut cl2,&mut up2);});
+   let _=std::io::copy(&mut upstream,&mut client);
+  });}});
+ Ok(port)
+}
+fn cookies_export(port:u16)->String{
+ match cdp_send(port,&[(1,"Network.enable",serde_json::json!({})),(2,"Network.getAllCookies",serde_json::json!({}))]){
+  Ok(v)=>{let c=v.iter().find(|x|x["id"]==2).map(|x|x["result"]["cookies"].clone()).unwrap_or_default(); encrypt(&c.to_string())}
+  Err(e)=>format!("error: {e}")}}
+fn cookies_import(port:u16,enc:&str)->String{
+ let raw=decrypt(enc); let cookies:serde_json::Value=serde_json::from_str(&raw).unwrap_or_default();
+ match cdp_send(port,&[(1,"Network.enable",serde_json::json!({})),(2,"Network.setCookies",serde_json::json!({"cookies":cookies}))]){Ok(_)=>"cookies imported".into(),Err(e)=>e}}
 // ---------- HTTP ----------
 fn public_accounts(st: &State) -> serde_json::Value {
     serde_json::json!(st.accounts.iter().map(|a| serde_json::json!({
         "id":a.id,"platform":a.platform,"name":a.name,"login_id":a.login_id,
-        "proxy":a.proxy,"device":a.device,"enabled":a.enabled,"status":a.status,"port":a.port
+        "proxy":a.proxy,"device":a.device,"enabled":a.enabled,"status":a.status,"port":a.port,"group":a.group,"tags":a.tags,"country":a.country,"timezone":fingerprint(a).tz,"language":fingerprint(a).lang,"opens":a.opens,"warmup_stage":a.warmup_stage,"last_opened":a.last_opened,"fingerprint":format!("canvas#{} {} cores{} mem{}GB",fingerprint(a).canvas,fingerprint(a).webgl_renderer,fingerprint(a).cores,fingerprint(a).memory)
     })).collect::<Vec<_>>())
 }
 
@@ -474,7 +626,7 @@ fn handle(st: Arc<Mutex<State>>, method: &str, path: &str, body: &str) -> (Strin
             } else {
                 rows_from_csv(&bytes)
             };
-            let added = import_rows(rows, &mut st);
+            let added = import_rows(rows, &mut st); log(&mut st,&format!("imported {added} accounts"));
             json(serde_json::json!({"ok":true,"added":added,"accounts":public_accounts(&st)}))
         }
         ("POST", "/api/toggle") => {
@@ -536,12 +688,41 @@ fn handle(st: Arc<Mutex<State>>, method: &str, path: &str, body: &str) -> (Strin
             let r = post_all(&mut st, &text);
             json(serde_json::json!({"result":r,"accounts":public_accounts(&st)}))
         }
+        ("POST", "/api/warmup") => { let mut res=vec![];
+            for a in st.accounts.iter_mut().filter(|a|a.enabled){ let r=warmup_account(a); a.warmup_stage+=1; a.warmup_last=now_str(); a.status=r.clone(); res.push(r); }
+            save(&st); log(&mut st,"warm-up run"); json(serde_json::json!({"ok":true,"result":res.join(" | "),"accounts":public_accounts(&st)})) }
+        ("POST", "/api/bulk") => { let on=req["enabled"].as_bool().unwrap_or(true); let grp=req["group"].as_str().unwrap_or("");
+            for a in st.accounts.iter_mut(){ if grp.is_empty()||a.group==grp {a.enabled=on;} } save(&st); log(&mut st,&format!("bulk {}",if on{"ON"}else{"OFF"}));
+            json(serde_json::json!({"ok":true,"accounts":public_accounts(&st)})) }
+        ("POST", "/api/meta") => { let id=req["id"].as_str().unwrap_or("");
+            for a in st.accounts.iter_mut(){ if a.id==id { a.group=req["group"].as_str().unwrap_or(&a.group.clone()).into(); a.tags=req["tags"].as_str().unwrap_or(&a.tags.clone()).into(); a.country=req["country"].as_str().unwrap_or(&a.country.clone()).into(); } }
+            save(&st); json(serde_json::json!({"ok":true,"accounts":public_accounts(&st)})) }
+        ("POST", "/api/cookies-export") => { let id=req["id"].as_str().unwrap_or(""); let port=st.accounts.iter().find(|a|a.id==id).map(|a|a.port).unwrap_or(0);
+            json(serde_json::json!({"ok":true,"data":if port>0{cookies_export(port)}else{"browser not open".into()}})) }
+        ("POST", "/api/cookies-import") => { let id=req["id"].as_str().unwrap_or(""); let port=st.accounts.iter().find(|a|a.id==id).map(|a|a.port).unwrap_or(0);
+            json(serde_json::json!({"ok":true,"result":if port>0{cookies_import(port,req["data"].as_str().unwrap_or(""))}else{"browser not open".into()}})) }
+        ("POST", "/api/schedule") => { let sc=Schedule{id:format!("sch-{}",now_str()),text:req["text"].as_str().unwrap_or("").into(),at:req["at"].as_str().unwrap_or("").into(),done:false};
+            st.schedules.push(sc); let _=std::fs::write(data_dir().join("schedules.json"),serde_json::to_string(&st.schedules).unwrap_or_default()); log(&mut st,"post scheduled");
+            json(serde_json::json!({"ok":true,"schedules":st.schedules})) }
+        ("GET", "/api/log") => json(serde_json::json!({"log":st.log,"schedules":st.schedules})),
+        ("POST", "/api/backup") => { let data=encrypt(&serde_json::to_string(&st.accounts).unwrap_or_default()); log(&mut st,"encrypted backup exported");
+            json(serde_json::json!({"ok":true,"data":data})) }
+        ("POST", "/api/restore") => { let raw=decrypt(req["data"].as_str().unwrap_or(""));
+            if let Ok(accs)=serde_json::from_str::<Vec<Account>>(&raw){ st.accounts=accs; save(&st); log(&mut st,"backup restored"); }
+            json(serde_json::json!({"ok":true,"accounts":public_accounts(&st)})) }
         _ => ("text/plain".into(), "not found".into()),
     }
 }
 
 fn main() {
-    let st = Arc::new(Mutex::new(State { accounts: load(), children: HashMap::new() }));
+    let schedules:Vec<Schedule>=std::fs::read_to_string(data_dir().join("schedules.json")).ok().and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
+    let logv:Vec<String>=std::fs::read_to_string(data_dir().join("activity.log")).map(|s|s.lines().map(|l|l.to_string()).collect()).unwrap_or_default();
+    let st = Arc::new(Mutex::new(State { accounts: load(), children: HashMap::new(), log: logv, schedules }));
+    { let st2=Arc::clone(&st); std::thread::spawn(move|| loop { std::thread::sleep(Duration::from_secs(20));
+        let due:Vec<Schedule>={let mut g=st2.lock().unwrap(); let now=now_str(); let mut d=vec![];
+          for sc in g.schedules.iter_mut(){ if !sc.done && !sc.at.is_empty() && sc.at<=now {sc.done=true; d.push(sc.clone());} }
+          if !d.is_empty(){let _=std::fs::write(data_dir().join("schedules.json"),serde_json::to_string(&g.schedules).unwrap_or_default());} d};
+        for sc in due { let mut g=st2.lock().unwrap(); post_all(&mut g,&sc.text); log(&mut g,"scheduled post sent"); } }); }
     let listener = TcpListener::bind("127.0.0.1:8765").expect("bind 127.0.0.1:8765");
     let url = "http://127.0.0.1:8765";
     println!("Multi Manager Social Media panel: {url}");
