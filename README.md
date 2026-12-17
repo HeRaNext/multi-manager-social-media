@@ -1,0 +1,64 @@
+# Multi Manager Social Media
+
+Desktop master panel in **Rust**. One panel controls many social accounts:
+upload Excel → accounts appear with **ON/OFF toggle** → open browsers
+(small grid windows, each account its own Chromium profile + own
+proxy/IP) → write one master post → **Post All** broadcasts to every
+ON account. Status shows per account.
+
+## Run (Windows priority)
+
+1. Download the Windows build from GitHub Actions artifacts
+   (`multi-manager-windows`), or build locally (below).
+2. Install Google Chrome (Edge/Brave also detected).
+3. Run `multi-manager-social-media.exe`. The panel opens in your
+   browser at `http://127.0.0.1:8765`. Keep the console window open.
+4. Fill `templates/accounts-template.xlsx`:
+   `platform, name, id, password, proxy`
+   (platform: facebook / youtube / instagram / twitter / tiktok)
+5. Import it, toggle accounts ON/OFF, click **Open Browsers**,
+   write the post, click **Post All**.
+   - First Post All press fills login where needed; after the page
+     loads, press Post All again to post.
+   - Captcha / 2FA / checkpoint: the account pauses with a status
+     message. Solve it in that account's window, then press again.
+
+## Proxy / IP per account
+
+- Excel `proxy` column, editable later in the account list, with a
+  **Test** button (checks the proxy host:port is reachable).
+- Formats: `socks5://1.2.3.4:1080`, `http://1.2.3.4:8080`,
+  `http://user:pass@1.2.3.4:8080`.
+- Each browser launches with Chromium `--proxy-server` for its own
+  account only. Note: Chromium flags cannot carry proxy username/
+  password; authenticated proxies need a small auth extension or a
+  local proxy forwarder — the panel strips credentials, keeps
+  host:port, and flags this in the account status. IP-whitelisted
+  proxies and no-auth proxies work directly.
+
+## Security
+
+- Passwords are encrypted at rest (AES-256-GCM, local `data/key.bin`)
+  after import and are never logged or sent anywhere except typed
+  into that account's own login form.
+- `data/` (accounts, key, browser profiles) stays on your PC and is
+  git-ignored. Do not share it.
+
+## Build from source
+
+```bash
+cargo build --release
+# binary: target/release/multi-manager-social-media(.exe)
+```
+
+Cross-platform: `.github/workflows/build.yml` builds Windows, macOS
+and Linux on every push; download binaries from the Actions tab
+artifacts. Set `CHROME_PATH` if Chrome is installed in a custom place.
+
+## Limits (sample)
+
+- Facebook/YouTube/Instagram layouts change; post/login selectors are
+  best-effort and status tells you exactly where it stopped.
+- YouTube "post" = community post box when available for the channel.
+- Automation can trigger platform restrictions. Use your own
+  accounts, human pace, one proxy/IP per account.
